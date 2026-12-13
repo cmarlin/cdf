@@ -555,4 +555,85 @@ Lecture :
 | G1 Modèle | Ce document |
 | G3 Vérificateur | Livré : `CDFLibrary/src/Verify.cpp`, `tools/cdf_verify.cpp`, tests dans `tests/unit_tests.cpp` et `ctest` (`cdf_verify_patrick`), rapport du corpus au §9. Segmentation des zones : placeholder (§9) |
 | G4 Solveur | Livré : `CDFLibrary/src/CellSolver.{hpp,cpp}`, tests sur cas construits dans `tests/unit_tests.cpp`, modèle et mesures au §8. Écriture des textures non faite (B3). Projection initiale : glouton actuel (B5 à venir) |
-| G5 Mesures | Voir §11 |
+| G5 Mesures | Livré : §11. `N_min = K_min` sur tous les cas pièges ; (b) à 0,5 px plus stricte que R1 sur les coins arrondis ; contrat publié inchangé (`K = N − 1`, `d = f√2`) |
+
+---
+
+## 11. Campagne de mesures G5 : `K`, `d` et la règle (b)
+
+Mesures faites avec le solveur (§8) et le vérificateur (§9) sur des cartes de
+zones synthétiques construites directement (pas de segmentation), `f = 4`,
+règle (b) désactivée sauf mention, projection initiale « zone `z` dans la
+couche `z mod N` ». `K_min` est le plus grand nombre de zones dans une fenêtre
+de texel (`2f × 2f` pixels centrée sur le texel) ; `N_min` est le plus petit
+`N` pour lequel le solveur ne trouve aucune cellule en conflit ou résout toutes
+les composantes.
+
+### 11.1. `K` contre `N`
+
+| Cas (40 × 40) | `K_min` | `N_min` | Pas à `N_min − 1` | Pas à `N_min` |
+|---|---|---|---|---|
+| Trois bandes, frontières sur les centres des texels | 2 | 2 | 24 | 0 |
+| Croix sur le centre d'un texel (texel actif pour les 4 zones) | 4 | 4 | 29 | 0 |
+| Croix sur le centre d'une cellule | 4 | 4 | 1 | 0 |
+| Jonction en Y, tige de 4 px | 3 | 3 | 7 | 0 |
+| Secteurs : 5 autour d'un texel | 5 | 5 | 1 279 | 0 |
+| Secteurs : 6 autour d'un texel | 6 | 6 | 21 044 | 0 |
+| Damier 4 px, 4 zones | 4 | 4 | 1 | 0 |
+| Damier 4 px, 2 zones | 2 | 2 | 1 | 0 |
+| Anneaux concentriques de 4 px, 2 zones | 2 | 2 | 1 | 0 |
+
+Sur tous ces cas, `N_min = K_min` : le solveur n'a pas besoin de marge, et à
+`N = K_min` la projection une-zone-par-couche est déjà une solution. Avec la
+règle (b), aucun `N` ne suffit pour la croix (les quatre cellules du
+croisement échouent à (b), §8). Le contrat prudent `K = N − 1` est donc
+**conservé** : les mesures ne justifient ni de le relâcher (les cas pièges
+n'exercent ni les changements de couche du §6 ni la marge de la dernière
+couche (c)) ni de le durcir. Sur le corpus synthétique (zones de remplacement,
+`N = 3`) : `disk`, `flag`, `wheel5`, `lines_h` n'ont aucune cellule en conflit
+(`K_min = 2`) ; `checker8` (`K_min = 4`) a 961 composantes d'une cellule,
+toutes insolubles ; `cross_texel` et `cross_cell` (`K_min = 4`) sont insolubles
+à `N = 3` (composante bornée par la croissance, cf. §8) ; `rings` (anneaux de
+4 px, trop fins pour R1 à `d = f√2`) a 4 composantes insolubles par (c).
+
+### 11.2. `d`, la règle (b) et les coins
+
+Erreur maximale `|bilin(D_Z aux coins) − D_Z|` sur les pixels de la bande
+(`|D_Z| ≤ β + ½`), par couple (cellule, zone) à coin actif, pour une zone
+carrée dont un coin convexe est arrondi par un quart de cercle de rayon `r`
+(80 × 80) ; tolérance de (b) : 0,5 px.
+
+| Forme | Erreur maximale | (b) à 0,5 px | `d_min` du vérificateur (R1) |
+|---|---|---|---|
+| Droite axiale | 0 | passe | ≥ 6,25 |
+| Droite à 45° (cellules intérieures) | ≤ 0,5 | passe | ≥ 6,25 |
+| Coin droit vif (`r = 0`) | 1,05 px | échoue | 3,25 |
+| `r = 2` | 0,87 px | échoue | 6,25 |
+| `r = 4` | 0,55 px | échoue | 6,25 |
+| `r = 6` | 0,68 px | échoue | 6,25 |
+| `r = 8` | 0,53 px | échoue | 6,25 |
+| `r = 10` | 0,45 px | passe | 6,25 |
+| `r = 12` | 0,71 px | échoue | 6,25 |
+| `r = 16` | 0,44 px | passe | 6,25 |
+| Disque de rayon 16 | 0,63 px | 24 échecs | 6,25 |
+| Disque de rayon 4 | 1,57 px | 15 échecs | 6,25 |
+| Anneaux de 4 px | 1,92 px | tous échouent | trop fins |
+
+R1 à `d = f√2 = 5,66` accepte tout coin arrondi de rayon `≥ 2` px et rejette le
+coin vif ; la règle (b) à 0,5 px est **plus stricte** : elle ne passe de façon
+sûre qu'à partir de `r ≈ 10`, et entre 4 et 12 le résultat dépend de
+l'alignement de l'escalier de pixels sur la grille des texels (0,45 à 0,71 px).
+La tolérance de 0,5 px est donc à la limite de ce que l'interpolation bilinéaire
+d'un champ escalier peut donner sur une frontière courbe ; à 0,75 px, `r ≥ 4`
+passe et le coin vif échoue encore (1,05 px).
+
+**Décision.** Le contrat publié reste `K = N − 1`, `d = f·√2`, tolérance (b)
+0,5 px : les mesures ne montrent pas qu'une valeur plus grande est sûre (un
+coin vif reste à 1,05 px) ni qu'une plus petite est nécessaire (les droites
+sont exactes). Une zone qui échoue à (b) est signalée par le noyau et corrigée
+comme une violation de R1. Le recalage définitif de la tolérance (et donc du
+lien entre `d` et le rayon minimal des coins, `r ≈ 2d/f` à 0,5 px) dépend de
+B3 (pente exacte du champ, donc largeur de bande) et sera refait avec les
+zones B1/B2 : avec la segmentation de remplacement, `patrick_star_512.tga` a
+`K_min = 53` et 13 556 zones, ce qui ne mesure que le placeholder.
+
