@@ -8,7 +8,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 
 #include <stdio.h>
-#include <tchar.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <stdint.h>
 
 

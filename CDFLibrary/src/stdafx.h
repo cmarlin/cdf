@@ -12,7 +12,8 @@
 #include <set>
 #include <stdint.h>
 #include <stdio.h>
-#include <tchar.h>
+#include <limits.h>
+#include <string.h>
 #include <vector>
 
 

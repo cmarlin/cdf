@@ -37,3 +37,6 @@ ipch
 *.sdf
 *.opensdf
 *.filters
+
+#Ignore CMake build directories
+build/

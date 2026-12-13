@@ -6,7 +6,7 @@
 
 
 void diffuseDistances(unsigned _width, unsigned _height, 
-					  std::vector<signed>& nearestDistance, std::vector<unsigned>& nearestPixel)
+					  std::vector<int>& nearestDistance, std::vector<unsigned>& nearestPixel)
 {
 	// first pass
 	for(unsigned j=0; j<_height; ++j)
@@ -14,7 +14,7 @@ void diffuseDistances(unsigned _width, unsigned _height,
 		for(unsigned i=0; i<_width; i++)
 		{
 			unsigned offset = j*_width + i, offsetTmp;
-			signed distTmp;
+			int distTmp;
 			if(j>0 && i>0
 				&& (distTmp=nearestDistance[offsetTmp = ((j-1)*_width+(i-1))]+4)<nearestDistance[offset])
 			{nearestDistance[offset] = distTmp; nearestPixel[offset] = nearestPixel[offsetTmp]; }
@@ -38,7 +38,7 @@ void diffuseDistances(unsigned _width, unsigned _height,
 		for(unsigned i=(_width-1); i!=UINT_MAX; --i)
 		{
 			unsigned offset = j*_width + i, offsetTmp;
-			signed distTmp;
+			int distTmp;
 			if((j+1)<_height && i>0 
 				&& (distTmp=nearestDistance[offsetTmp = ((j+1)*_width+(i-1))]+4)<nearestDistance[offset])
 			{nearestDistance[offset] = distTmp; nearestPixel[offset] = nearestPixel[offsetTmp]; }
@@ -68,7 +68,7 @@ void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsign
 
 	// offset + distanceSq
 	std::vector<unsigned> nearestPixel;
-	std::vector<signed> nearestDistance;
+	std::vector<int> nearestDistance;
 	nearestPixel.resize(_widthHR*_heightHR, ~0);
 	nearestDistance.resize(_widthHR*_heightHR, SHRT_MAX); // UINT_MAX may generate overflow
 
@@ -105,7 +105,7 @@ void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsign
 	diffuseDistances(_widthHR, _heightHR, 
 		nearestDistance, nearestPixel);
 
-	std::vector<signed> nearestInsideDistance;
+	std::vector<int> nearestInsideDistance;
 	nearestInsideDistance.resize(_widthHR*_heightHR); // UINT_MAX may generate overflow
 
 	for(unsigned j=0; j<_heightHR; ++j)
@@ -113,7 +113,7 @@ void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsign
 		for(unsigned i=0; i<_widthHR; i++)
 		{
 			unsigned offset = ((j * _widthHR) + i);
-			signed distance = nearestDistance[offset];
+			int distance = nearestDistance[offset];
 			nearestInsideDistance[offset] = distance>0 ? -distance : SHRT_MAX;				 
 		}
 	}
@@ -143,7 +143,7 @@ void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsign
 			unsigned inOffsetHRDR = (j*heightFactor+halfTileHeightCeil)*_stride+i*widthFactor+halfTileWidthCeil;
 
 			// TODO: avg could be an error, check that
-			signed distance = (nearestDistance[inOffsetHRUL] + nearestDistance[inOffsetHRUR]
+			int distance = (nearestDistance[inOffsetHRUL] + nearestDistance[inOffsetHRUR]
 				+ nearestDistance[inOffsetHRDL] + nearestDistance[inOffsetHRDR]);
 			if(distance <= 3*2) // threshold is mid of 0-3
 			{

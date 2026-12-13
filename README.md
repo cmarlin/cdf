@@ -18,4 +18,10 @@ Disavantage
 Demo
 http://cmarlin.github.io/cdf/index.html
 
+Build
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+  cmake --build build
+  ./build/CDFTester image.tga      # 32-bit TGA in, out-0.tga..out-2.tga (3 layers, /4)
+  (Visual Studio: open CDF.sln)
+
 

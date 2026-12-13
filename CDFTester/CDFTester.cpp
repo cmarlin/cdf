@@ -56,6 +56,11 @@ int main(int argc, char* argv[])
 	unsigned widthHR, heightHR;
 
 	FILE* fin;
+	if(argc < 2)
+	{
+		printf("usage: CDFTester <image.tga>   (32-bit uncompressed TGA, writes out-<layer>.tga)\n");
+		return -1;
+	}
 	char* filename = argv[1];
 	if((fin=fopen(filename, "rb"))!=NULL)
 	{
@@ -119,7 +124,7 @@ int main(int argc, char* argv[])
 	printf("save %d outputs ...\n", LAYER_COUNT);
 	for(unsigned i=0; i<LAYER_COUNT; ++i)
 	{
-		char outfileName[_MAX_PATH];
+		char outfileName[64];
 		sprintf(outfileName, "out-%d.tga", i);
 		dumpBuffer4UB(outfileName, outputData.m_bufferRGBA8[i], widthLR, heightLR);
 	}
