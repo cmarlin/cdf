@@ -1,92 +1,92 @@
 # cdf_bench baseline: hash of the encoded layers, then the metrics
 [disk] f=4 N=3
 hash 0dcfe76015c466e3
-strong 0.8972
+strong 0.2930
 strongNoBand 0.0000
-weak 0.1099
+weak 0.2014
 holes 0.0000
-psnr 25.8446
+psnr 31.1558
 [flag] f=4 N=3
 hash d0fe556742ce5383
-strong 0.7812
+strong 0.0000
 strongNoBand 0.0000
 weak 0.0000
 holes 0.0000
-psnr 30.7598
+psnr 99.0000
 [same_luma] f=4 N=3
 hash 92ef9c294d952d83
 strong 0.0000
 strongNoBand 0.0000
-weak 0.7812
+weak 0.0000
 holes 0.0000
-psnr 38.5365
+psnr 99.0000
 [checker8] f=4 N=3
 hash 06be1e3d7e253cc3
-strong 21.2860
+strong 2.9327
 strongNoBand 0.0000
 weak 0.0000
 holes 0.0000
-psnr 11.6851
+psnr 28.3286
 [lines_h] f=4 N=3
 hash afa60dbe7d3aa537
-strong 2.3254
+strong 1.5625
 strongNoBand 0.0000
-weak 1.1536
+weak 0.0305
 holes 0.0000
-psnr 25.7722
+psnr 25.0159
 [lines_diag] f=4 N=3
 hash 03077bd0a10a44ed
-strong 12.5824
-strongNoBand 0.0512
-weak 11.3602
+strong 15.1398
+strongNoBand 0.0000
+weak 0.5936
 holes 0.0000
-psnr 18.4856
+psnr 14.4844
 [cross_texel] f=4 N=3
 hash 03aa01e7a22d1868
-strong 0.7874
-strongNoBand 0.0047
-weak 0.0137
+strong 0.0107
+strongNoBand 0.0016
+weak 0.0153
 holes 0.0000
-psnr 32.2098
+psnr 53.0134
 [cross_cell] f=4 N=3
 hash 44e04e4398c603f3
-strong 0.7828
+strong 0.0092
 strongNoBand 0.0000
-weak 0.0153
+weak 0.0168
 holes 0.0031
-psnr 32.3005
+psnr 52.3628
 [wheel5] f=4 N=3
 hash 0f94947b849854ef
-strong 2.6489
-strongNoBand 0.0396
-weak 0.6470
+strong 1.1841
+strongNoBand 0.0000
+weak 0.6424
 holes 0.0000
-psnr 24.3159
+psnr 28.4271
 [rings] f=4 N=3
 hash 780bff7e1fcfa123
-strong 7.8430
-strongNoBand 0.0310
-weak 1.6479
+strong 4.6753
+strongNoBand 0.0000
+weak 1.4832
 holes 0.0000
-psnr 19.5752
+psnr 24.9881
 [noise] f=4 N=3
 hash 87b4b6b31ed7616d
-strong 59.2529
+strong 59.3689
 strongNoBand 0.0000
-weak 26.8738
+weak 27.0691
 holes 15.8142
-psnr 10.1233
+psnr 10.0089
 [patrick] f=4 N=3
 hash 1a0a43a2e88e5308
-strong 3.4515
-strongNoBand 0.1295
-weak 4.4315
+strong 3.1643
+strongNoBand 0.1916
+weak 4.5338
 holes 1.8490
-psnr 25.3220
+psnr 24.6802
 [patrick_flipped] f=4 N=3
 hash 402f63b80437aa83
-strong 3.4145
-strongNoBand 0.1120
-weak 4.2316
+strong 2.7981
+strongNoBand 0.1427
+weak 4.4373
 holes 1.7845
-psnr 25.1911
+psnr 25.0832

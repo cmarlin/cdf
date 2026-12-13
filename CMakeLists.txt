@@ -44,6 +44,7 @@ if(BUILD_TESTING)
 	if(CDF_BUILD_TESTER)
 		add_executable(cdf_tests
 			tests/unit_tests.cpp
+			tests/Decoder.cpp
 			tests/Image.cpp
 			CDFTester/DumpBuffer.cpp
 		)

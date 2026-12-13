@@ -85,90 +85,57 @@ body, html {
 </script>
 
 <script id="fshaderCDF" type="x-shader/x-fragment">
-	//#extension GL_OES_standard_derivatives : enable
-	
+	#extension GL_OES_standard_derivatives : enable
+
     precision mediump float;
 
     uniform sampler2D sampler2d0;
     uniform sampler2D sampler2d1;
     uniform sampler2D sampler2d2;
+    // 1.0: paint in magenta the pixels that no layer covers (diagnostic).
+    uniform float u_showHoles;
 
     varying vec2 v_texCoord;
+
+    // Weight of a layer at this fragment (ROADMAP B6).
+    // The alpha channel is a signed distance: 0.5 is the boundary, the slope is
+    // known (B3). The antialiasing band is one pixel wide and centred on the
+    // boundary, whatever the zoom: its width is the screen gradient of the
+    // alpha, max(|dFdx|, |dFdy|) (fwidth() sums both and is up to sqrt(2) too
+    // wide on diagonal edges). In a flat area the gradient is zero: the band
+    // then shrinks to one alpha step, so alpha 0.5 still weighs one half.
+    float layerWeight(float alpha)
+    {
+        float width = max(max(abs(dFdx(alpha)), abs(dFdy(alpha))), 1.0 / 255.0);
+        return clamp((alpha - (0.5 - 0.5 * width)) / width, 0.0, 1.0);
+    }
+
+    // 1.0 if the layer covers this fragment (alpha at least at the boundary).
+    float layerCovers(float alpha)
+    {
+        return step(0.5, alpha);
+    }
 
     void main()
     {
         vec2 texCoord = vec2(v_texCoord.s, 1.0 - v_texCoord.t);
-        //vec2 texCoord = vec2(v_texCoord.s, v_texCoord.t);
         vec4 color0 = texture2D(sampler2d0, texCoord);
         vec4 color1 = texture2D(sampler2d1, texCoord);
         vec4 color2 = texture2D(sampler2d2, texCoord);
-		//gl_FragColor = color2;
-		
-		// no AA
-		/*
- 		if(color0.w>=0.5)
-			gl_FragColor = vec4(color0.r, color0.g, color0.b, 1);
-		else 
- 		if(color1.w>=0.5)
-			gl_FragColor = vec4(color1.r, color1.g, color1.b, 1);
-		else
-		if(color2.w>=0.5)
-			gl_FragColor = vec4(color2.r, color2.g, color2.b, 1);
- 		else
-			gl_FragColor = vec4(1,0,1,1);
-		*/
-			
-		// clean AA ?
-		// dFdx()
-		// genType fwidth( 	genType p);
-		/*
-		target
 
-    Specifies a symbolic constant indicating the behavior to be controlled. GL_LINE_SMOOTH_HINT, GL_POLYGON_SMOOTH_HINT, GL_TEXTURE_COMPRESSION_HINT, and GL_FRAGMENT_SHADER_DERIVATIVE_HINT are accepted.
-mode
+        // The last layer is always opaque: it is the background colour.
+        vec4 accColor = vec4(color2.rgb, 1.0);
+        float covered = layerCovers(color2.w);
+        float weight1 = layerWeight(color1.w);
+        accColor = mix(accColor, vec4(color1.rgb, 1.0), weight1);
+        covered = max(covered, layerCovers(color1.w));
+        float weight0 = layerWeight(color0.w);
+        gl_FragColor = mix(accColor, vec4(color0.rgb, 1.0), weight0);
+        covered = max(covered, layerCovers(color0.w));
 
-    Specifies a symbolic constant indicating the desired behavior. GL_FASTEST, GL_NICEST, and GL_DONT_CARE are accepted. 
-	void glHint( 	GLenum target,*
-  	GLenum mode);
-	*/
-	
-	/*
-	in vec2 fPosition;
-out vec4 fColor;
-
-void main() {
-    [...]
-
-    for(int row = 0; row < 2; row++) {
-        for(int col = 0; col < 2; col++) {
-            float dist = distance(fPosition, vec2(-0.50 + col, 0.50 - row));
-            float delta = fwidth(dist);
-            float alpha = smoothstep(0.45-delta, 0.45, dist);
-            fColor = mix(colors[row*2+col], fColor, alpha);
-        }
+        if(u_showHoles > 0.5 && covered < 0.5)
+            gl_FragColor = vec4(1.0, 0.0, 1.0, 1.0);
     }
-}*/
-	
-		
-		// quick AA
-		float aaMin = (125.0 / 255.0); //0.50 - (1.0/128.0);
-		float aaMax = (128.0 / 255.0); //0.50 + (1.0/128.0);
-		/*
- 		vec4 accColor = vec4(1,0,1,1);
-		float weight0 = clamp((color0.w-aaMin)/(aaMax-aaMin), 0.0, 1.0);
-		accColor = mix(accColor, vec4(color0.rgb, 1.0), weight0);
-		float weight1 = clamp((color1.w-aaMin)/(aaMax-aaMin), 0.0, 1.0);
-		accColor = mix(accColor, vec4(color1.rgb, 1.0), weight1);
-		float weight2 = clamp((color2.w-aaMin)/(aaMax-aaMin), 0.0, 1.0);
-		gl_FragColor = mix(accColor, vec4(color2.rgb, 1.0), weight2);
-		*/
-		vec4 accColor = vec4(color2.rgb, 1.0);
-		float weight1 = clamp((color1.w-aaMin)/(aaMax-aaMin), 0.0, 1.0);
-		accColor = mix(accColor, vec4(color1.rgb, 1.0), weight1);
-		float weight0 = clamp((color0.w-aaMin)/(aaMax-aaMin), 0.0, 1.0);
-		gl_FragColor = mix(accColor, vec4(color0.rgb, 1.0), weight0);
-		
-}
 </script>
 
 <script>
@@ -242,6 +209,13 @@ function makePlane(ctx)
         if (!gl) {
           return;
         }
+        // The fragment shader sizes the antialiasing band with the screen
+        // derivatives of the alpha (ROADMAP B6).
+        if (!gl.getExtension('OES_standard_derivatives')) {
+          document.getElementById('framerate').innerHTML =
+              'OES_standard_derivatives is not available: the CDF shader cannot run.';
+          return;
+        }
 		
         var programCDF = simpleSetup(
             gl,
@@ -260,6 +234,9 @@ function makePlane(ctx)
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d0"), 0);
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d1"), 1);
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d2"), 2);
+        g.showHolesLoc = gl.getUniformLocation(programCDF, "u_showHoles");
+        g.showHoles = false;
+        gl.uniform1f(g.showHolesLoc, 0);
 
         // Create a box. On return 'gl' contains a 'box' property with
         // the BufferObjects containing the arrays for vertices,
@@ -354,6 +331,7 @@ function makePlane(ctx)
 		g.mvpMatrix.load(g.orhtoMatrix);
         g.mvpMatrix.multiply(g.mvMatrix);
         g.mvpMatrix.setUniform(gl, g.u_modelViewProjMatrixLocCDF, false);
+        gl.uniform1f(g.showHolesLoc, g.showHoles ? 1 : 0);
 
         // Bind the texture to use
 		gl.activeTexture(gl.TEXTURE0);
@@ -432,5 +410,6 @@ function makePlane(ctx)
 </canvas>
 </div>
 <div id="framerate">Framerate:56fps</div>
+<label><input type="checkbox" onchange="g.showHoles = this.checked">Pixels without layer in magenta</label>
 
 </body></html>

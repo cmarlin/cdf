@@ -76,47 +76,57 @@ framerate {
 </script>
 
 <script id="fshaderCDF" type="x-shader/x-fragment">
-	//#extension GL_OES_standard_derivatives : enable
-	
+	#extension GL_OES_standard_derivatives : enable
+
     precision mediump float;
 
     uniform sampler2D sampler2d0;
     uniform sampler2D sampler2d1;
     uniform sampler2D sampler2d2;
+    // 1.0: paint in magenta the pixels that no layer covers (diagnostic).
+    uniform float u_showHoles;
 
     varying vec2 v_texCoord;
+
+    // Weight of a layer at this fragment (ROADMAP B6).
+    // The alpha channel is a signed distance: 0.5 is the boundary, the slope is
+    // known (B3). The antialiasing band is one pixel wide and centred on the
+    // boundary, whatever the zoom: its width is the screen gradient of the
+    // alpha, max(|dFdx|, |dFdy|) (fwidth() sums both and is up to sqrt(2) too
+    // wide on diagonal edges). In a flat area the gradient is zero: the band
+    // then shrinks to one alpha step, so alpha 0.5 still weighs one half.
+    float layerWeight(float alpha)
+    {
+        float width = max(max(abs(dFdx(alpha)), abs(dFdy(alpha))), 1.0 / 255.0);
+        return clamp((alpha - (0.5 - 0.5 * width)) / width, 0.0, 1.0);
+    }
+
+    // 1.0 if the layer covers this fragment (alpha at least at the boundary).
+    float layerCovers(float alpha)
+    {
+        return step(0.5, alpha);
+    }
 
     void main()
     {
         vec2 texCoord = vec2(1.0 - v_texCoord.s, 1.0 - v_texCoord.t);
-        //vec2 texCoord = vec2(v_texCoord.s, v_texCoord.t);
         vec4 color0 = texture2D(sampler2d0, texCoord);
         vec4 color1 = texture2D(sampler2d1, texCoord);
         vec4 color2 = texture2D(sampler2d2, texCoord);
-		//gl_FragColor = color2;
-		
-		// no AA
-		/*
- 		if(color0.w>=0.5)
-			gl_FragColor = vec4(color0.r, color0.g, color0.b, 1);
-		else 
- 		if(color1.w>=0.5)
-			gl_FragColor = vec4(color1.r, color1.g, color1.b, 1);
-		else
-		if(color2.w>=0.5)
-			gl_FragColor = vec4(color2.r, color2.g, color2.b, 1);
- 		else
-			gl_FragColor = vec4(1,0,1,1);
-		*/
-			
-		// quick AA
-		float aaMin = (125.0 / 255.0); //0.50 - (1.0/128.0);
-		float aaMax = (128.0 / 255.0); //0.50 + (1.0/128.0);
-		vec4 accColor = vec4(color2.rgb, 1.0);
-		float weight1 = clamp((color1.w-aaMin)/(aaMax-aaMin), 0.0, 1.0);
-		accColor = mix(accColor, vec4(color1.rgb, 1.0), weight1);
-		float weight0 = clamp((color0.w-aaMin)/(aaMax-aaMin), 0.0, 1.0);
-		gl_FragColor = mix(accColor, vec4(color0.rgb, 1.0), weight0);
+
+        // The last layer is always opaque: it is the background colour.
+        vec4 accColor = vec4(color2.rgb, 1.0);
+        float covered = layerCovers(color2.w);
+        float weight1 = layerWeight(color1.w);
+        accColor = mix(accColor, vec4(color1.rgb, 1.0), weight1);
+        covered = max(covered, layerCovers(color1.w));
+        float weight0 = layerWeight(color0.w);
+        gl_FragColor = mix(accColor, vec4(color0.rgb, 1.0), weight0);
+        covered = max(covered, layerCovers(color0.w));
+
+        if(u_showHoles > 0.5 && covered < 0.5)
+            gl_FragColor = vec4(1.0, 0.0, 1.0, 1.0);
+    }
 	
 		// clean AA ?
 		// dFdx()
@@ -147,8 +157,6 @@ void main() {
         }
     }
 }*/
-	
-}
 </script>
 
 <script>
@@ -222,6 +230,13 @@ function makePlane(ctx)
         if (!gl) {
           return;
         }
+        // The fragment shader sizes the antialiasing band with the screen
+        // derivatives of the alpha (ROADMAP B6).
+        if (!gl.getExtension('OES_standard_derivatives')) {
+          document.getElementById('framerate').innerHTML =
+              'OES_standard_derivatives is not available: the CDF shader cannot run.';
+          return;
+        }
 		
         var programCDF = simpleSetup(
             gl,
@@ -240,6 +255,9 @@ function makePlane(ctx)
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d0"), 0);
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d1"), 1);
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d2"), 2);
+        g.showHolesLoc = gl.getUniformLocation(programCDF, "u_showHoles");
+        g.showHoles = false;
+        gl.uniform1f(g.showHolesLoc, 0);
 
         // Create a box. On return 'gl' contains a 'box' property with
         // the BufferObjects containing the arrays for vertices,
@@ -331,6 +349,7 @@ function makePlane(ctx)
 		g.mvpMatrix.load(g.orthoMatrix);
         g.mvpMatrix.multiply(g.mvMatrix);
         g.mvpMatrix.setUniform(gl, g.u_modelViewProjMatrixLocCDF, false);
+        gl.uniform1f(g.showHolesLoc, g.showHoles ? 1 : 0);
 
         // Bind the texture to use
 		gl.activeTexture(gl.TEXTURE0);
@@ -462,6 +481,7 @@ object-fit: fill
         <button class="zoom-out" onclick="localZoomOut()">Zoom Out</button>
         <input type="range" class="zoom-range">
         <button class="reset"  onclick="localZoomReset()">Reset</button>
+        <label><input type="checkbox" onchange="g.showHoles = this.checked">Pixels without layer in magenta</label>
       </div>
       <script>
         (function() {

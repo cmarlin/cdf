@@ -324,26 +324,58 @@ saturé) avec un alpha nul.
 
 ## 3. Décodage côté GPU (démo `docs/WebGL_Quad.html`)
 
-Les N textures sont échantillonnées en filtrage linéaire : c'est l'interpolation de
-l'alpha qui replace la frontière entre les texels. Le shader composite de l'arrière
-vers l'avant :
+Les N textures sont échantillonnées en filtrage linéaire : c'est l'interpolation
+de l'alpha qui replace la frontière entre les texels. Le shader composite de
+l'arrière vers l'avant :
 
 ```glsl
+// bande d'antialiasing d'un pixel de large, centrée sur la frontière (alpha 0.5)
+float layerWeight(float a) {
+    float width = max(max(abs(dFdx(a)), abs(dFdy(a))), 1.0 / 255.0);
+    return clamp((a - (0.5 - 0.5 * width)) / width, 0.0, 1.0);
+}
 vec4 c = vec4(color[N-1].rgb, 1.0);
 for k = N-2 .. 0:
-    w = clamp((color[k].a - 125/255) / (3/255), 0, 1);
-    c = mix(c, vec4(color[k].rgb, 1.0), w);
+    c = mix(c, vec4(color[k].rgb, 1.0), layerWeight(color[k].a));
 ```
+
+**Bande d'antialiasing (ROADMAP B6).** L'alpha est une distance signée
+(128 = frontière, pente connue depuis B3). La largeur de la bande est le gradient
+à l'écran de l'alpha, `max(|dFdx|, |dFdy|)`, donc un pixel de large quel que soit le
+zoom : net quel que soit le zoom, là où l'ancienne bande fixe de 3 pas d'alpha
+(125 → 128) faisait quelques pixels à zoom 1, moins d'un pixel en zoom arrière
+(crénelage) et une large bande floue en zoom avant. `fwidth()`
+proprement dit somme les deux dérivées et surestime le gradient jusqu'à √2 sur les
+arêtes diagonales : mesuré sur le corpus à zoom 1, la somme donne 5,9 % d'erreur
+forte et 21,3 dB sur `checker8` contre 2,9 % et 28,3 dB avec le maximum. Dans une
+zone plate le gradient est nul : la bande se réduit à un pas d'alpha (1/255) et un
+alpha de 128 pèse toujours une moitié. La réplique logicielle du banc
+(`tests/Decoder.cpp`) calcule les mêmes dérivées par différences avant entre
+pixels voisins et reste synchronisée avec le shader (test
+`testDecoderBandFollowsTheGradient`).
 
 Une couche dont l'alpha est sous le seuil est transparente et laisse voir la couche
 en dessous : c'est l'effet « cascade ». La dernière couche est toujours affichée en
 opaque, quel que soit son alpha : un pixel qu'aucune couche ne couvre (un « trou »
-d'encodage) prend donc la couleur RGB de la dernière couche, sans signal visuel. Le
-magenta n'apparaît que dans la variante « no AA » du shader, laissée en commentaire.
+d'encodage, alpha < 128 partout) prend la couleur RGB de la dernière couche. La
+case à cocher « Pixels without layer in magenta » (`uniform u_showHoles`) les
+affiche en magenta, pour le diagnostic ; le banc les compte comme « sans couche ».
 
-La bande d'antialiasing est très étroite (125 → 128 sur 255) : en pratique un seuil
-dur avec un léger lissage. Un shader « propre » (via `fwidth`) est évoqué en
-commentaire, non implémenté.
+Le shader a besoin de l'extension `OES_standard_derivatives` (WebGL 1) : la page
+la demande après la création du contexte et affiche un message si elle est
+absente. **Vérifié uniquement par la réplique logicielle** : le shader n'a pas été
+compilé ni affiché dans un navigateur lors de cette modification.
+
+**Limite mesurée.** Une zone plus fine qu'un texel (trait de un à quatre pixels
+en diagonale) n'atteint jamais un alpha de 128 sur sa propre couche : son centre
+est à moins d'un demi-pixel de ses deux bords. L'ancienne bande, placée en
+dessous du seuil, dessinait ces texels en plein ; la bande centrée leur donne un
+poids d'une moitié et les traits fins de `lines_diag` passent du noir au gris
+(56 % → 96 % des pixels noirs du trait en erreur forte, 18,5 → 14,5 dB). C'est
+une limite de l'encodeur (ROADMAP R1 : l'alpha d'un trait fin devrait traduire
+sa couverture, non sa distance aux bords), que le décodeur ne peut pas corriger :
+il ne distingue pas « frontière au centre du texel » de « trait fin couvrant le
+centre ».
 
 La démo retourne les deux coordonnées de texture (`1-s, 1-t`) : c'est ce qui
 compense l'orientation des `patrick_star-N.png` du dépôt, produits par l'ancienne
@@ -556,41 +588,49 @@ l'encodeur.
 
 | Cas | Forte erreur | Hors bande | Sans couche | PSNR |
 |---|---|---|---|---|
-| `disk` | 1,08 % | 0,00 % | 0,00 % | 23,35 dB |
-| `flag` | 0,78 % | 0,00 % | 0,00 % | 27,37 dB |
-| `checker8` | 22,80 % | 2,63 % | 0,00 % | 10,18 dB |
-| `lines_h` (traits de 1 à 4 px) | 2,63 % | 0,00 % | 0,80 % | 24,11 dB |
-| `lines_diag` | 12,95 % | 0,12 % | 6,77 % | 15,88 dB |
-| `cross_texel`, `cross_cell` | 0,79 % | 0,01 % | 0,00 % | 27,9 / 29,3 dB |
-| `wheel5` | 3,24 % | 0,09 % | 0,00 % | 22,01 dB |
-| `rings` | 8,94 % | 0,05 % | 0,00 % | 18,13 dB |
-| `noise` | 60,21 % | 0,00 % | 10,21 % | 10,89 dB |
-| `patrick` | 4,53 % | 0,29 % | 1,27 % | 24,07 dB |
-| `patrick_flipped` | 4,54 % | 0,29 % | 1,30 % | 24,11 dB |
-
+| `disk` | 0,29 % | 0,00 % | 0,00 % | 31,16 dB |
+| `flag` | 0,00 % | 0,00 % | 0,00 % | > 99 dB |
+| `checker8` | 2,93 % | 0,00 % | 0,00 % | 28,33 dB |
+| `lines_h` | 1,56 % | 0,00 % | 0,00 % | 25,02 dB |
+| `lines_diag` | 15,14 % | 0,00 % | 0,00 % | 14,48 dB |
+| `cross_texel, cross_cell` | 0,01 % | 0,00 % | 0,00 % | 53,0 / 52,4 dB |
+| `wheel5` | 1,18 % | 0,00 % | 0,00 % | 28,43 dB |
+| `rings` | 4,68 % | 0,00 % | 0,00 % | 24,99 dB |
+| `noise` | 59,37 % | 0,00 % | 15,81 % | 10,01 dB |
+| `patrick` | 3,16 % | 0,19 % | 1,85 % | 24,68 dB |
+| `patrick_flipped` | 2,80 % | 0,14 % | 1,78 % | 25,08 dB |
 Sur `patrick`, par couleur exacte de la source :
 
 | Couleur de référence | Surface | Forte erreur | Dont sans couche |
 |---|---|---|---|
-| noir (0, 0, 0) : fond et traits | 51,8 % | 1,3 % | 0,2 % |
+| noir (0, 0, 0) : fond et traits | 51,8 % | 0,9 % | 0,3 % |
 | rose (252, 136, 111) : corps | 26,8 % | 0,0 % | 0,0 % |
-| vert (178, 219, 31) : short | 5,1 % | 0,2 % | 0,1 % |
-| blanc (255, 255, 255) | 1,7 % | 5,0 % | 0,3 % |
-| violet (115, 82, 163) | 1,5 % | 0,1 % | 0,0 % |
+| vert (178, 219, 31) : short | 5,1 % | 0,1 % | 0,1 % |
+| blanc (255, 255, 255) | 1,7 % | 1,6 % | 0,2 % |
+| violet (115, 82, 163) | 1,5 % | 0,0 % | 0,0 % |
 | rouge foncé (125, 11, 1) | 0,9 % | 0,0 % | 0,0 % |
-| autres couleurs (pixels de contour) | 12,2 % | 30,9 % | 9,9 % |
-
+| autres couleurs (pixels de contour) | 12,2 % | 21,7 % | 13,8 % |
 Faits mesurés :
 
-- Les zones de couleur unie sont reproduites à moins de 0,2 % près ; l'essentiel
-  des erreurs de `patrick` (31 %) se trouve sur les 12 % de pixels qui n'ont pas la
-  couleur d'une zone, c'est-à-dire les pixels intermédiaires des contours. Le
-  décodage à seuil dur ne peut pas les reproduire : leur couleur est un mélange.
+- Les zones de couleur unie sont reproduites à moins de 0,2 % près (1,6 % pour
+  le blanc, qui n'occupe que des traits fins) ; l'essentiel des erreurs de
+  `patrick` se trouve sur les 12 % de pixels qui n'ont pas la couleur d'une zone,
+  c'est-à-dire les pixels intermédiaires des contours (21,7 % d'erreur forte
+  contre 30,9 % avant la phase 1). Le décodage à seuil dur ne pouvait pas les
+  reproduire : leur couleur est un mélange, que la bande d'antialiasing centrée
+  (B6) restitue en partie.
 - La mesure « hors bande » sous-estime l'erreur des traits fins : un trait de un à
   quatre pixels est entièrement dans la bande, puisque chacun de ses pixels touche
-  une autre couleur. Sur `lines_h`, 57 % des pixels noirs du trait sont en erreur
-  alors que la mesure hors bande vaut 0 %.
+  une autre couleur. Sur `lines_h`, 40 % des pixels noirs du trait sont en erreur
+  forte alors que la mesure hors bande vaut 0 % ; sur `lines_diag` (traits à 45°,
+  plus fins que le texel en travers), 96 %.
 - L'orientation de lecture change le résultat (`patrick` et `patrick_flipped`) :
-  l'affectation gloutonne dépend de l'ordre de découverte des clusters.
-- Le damier de deux texels et le bruit sont hors de portée du mode actuel, comme
-  prévu par la ROADMAP (contrat R1 et R2).
+  l'affectation aux couches dépend de l'ordre de découverte des zones et du graphe
+  de conflits, qui dépend de l'ordre de parcours des cellules.
+- Le damier de deux texels est maintenant reproduit (2,9 %, 28,3 dB : ses texels
+  sont partagés entre deux zones et la bande centrée en fait un mélange). Le bruit
+  reste hors de portée du mode actuel, comme prévu par la ROADMAP (contrat R2).
+- Chiffres de départ (avant la phase 1, master 4e1deaa) pour comparaison : forte
+  erreur / PSNR : `disk` 1,08 % / 23,35 dB, `checker8` 22,80 % / 10,18 dB,
+  `lines_h` 2,63 % / 24,11 dB, `lines_diag` 12,95 % / 15,88 dB, `rings` 8,94 % /
+  18,13 dB, `noise` 60,21 % / 10,89 dB, `patrick` 4,53 % / 24,07 dB.

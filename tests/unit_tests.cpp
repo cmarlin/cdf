@@ -2,6 +2,7 @@
 // ARCHITECTURE.md §6). Plain asserts: a failed test aborts with the line number.
 
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <vector>
 
@@ -14,6 +15,7 @@
 #include "FillArea.hpp"
 #include "Coverage.hpp"
 #include "DumpBuffer.hpp"
+#include "Decoder.hpp"
 #include "tga.h"
 
 namespace
@@ -450,6 +452,75 @@ namespace
 		CHECK(remaining > 8);
 	}
 
+	// ---- Decoder (replica of the demo shader, ROADMAP B6) ----
+
+	// Three 4x4 layers: a black front layer whose alpha ramps by _step per texel
+	// column around 128 (column 1), a transparent middle layer, a grey opaque
+	// last layer. Decoded at 12x12 pixels: 3 pixels per texel, so that the
+	// pixel x = 4 sits exactly on the texel centre of column 1 (alpha 128).
+	static void decodeRamp(unsigned _step, unsigned _lastAlpha, Decoded& _decoded)
+	{
+		std::vector<uint8_t> front(4 * 4 * 4, 0), middle(4 * 4 * 4, 0), last(4 * 4 * 4, 0);
+		for(unsigned row = 0; row < 4; ++row)
+			for(unsigned column = 0; column < 4; ++column)
+			{
+				const size_t texel = ((size_t)row * 4 + column) * 4;
+				const int alpha = 128 + (int)(_step) * ((int)column - 1);
+				front[texel + 3] = (uint8_t)std::max(0, std::min(255, alpha));
+				last[texel + 0] = last[texel + 1] = last[texel + 2] = 100;
+				last[texel + 3] = (uint8_t)_lastAlpha;
+			}
+		std::vector<const uint8_t*> layers;
+		layers.push_back(&front[0]);
+		layers.push_back(&middle[0]);
+		layers.push_back(&last[0]);
+		decodeLayers(layers, 4, 4, 12, 12, _decoded);
+	}
+
+	// The pixel x = 4 is on the texel centre of column 1 (alpha 128): the
+	// boundary. Its neighbours x = 3 and x = 5 are one pixel away.
+	void testDecoderBandFollowsTheGradient()
+	{
+		Decoded decoded;
+		const unsigned y = 6;
+		for(unsigned step = 8; step <= 32; step *= 4)
+		{
+			decodeRamp(step, 200, decoded);
+			// Half blend exactly on the boundary, whatever the slope.
+			CHECK(decoded.rgb[(y * 12 + 4) * 3 + 0] == 50);
+			CHECK(decoded.rgb[(y * 12 + 4) * 3 + 1] == 50);
+			// One pixel inside: the front colour; one pixel outside: the last layer.
+			CHECK(decoded.rgb[(y * 12 + 5) * 3 + 0] == 0);
+			CHECK(decoded.rgb[(y * 12 + 3) * 3 + 0] == 100);
+			CHECK(decoded.hole[y * 12 + 4] == 0);
+		}
+
+		// A flat front layer at the threshold (a feature thinner than a texel):
+		// the band shrinks to one alpha step, the blend stays at one half.
+		{
+			std::vector<uint8_t> front(4 * 4 * 4, 0), middle(4 * 4 * 4, 0), last(4 * 4 * 4, 0);
+			for(size_t texel = 0; texel < 16; ++texel)
+			{
+				front[texel * 4 + 3] = 128;
+				last[texel * 4 + 0] = last[texel * 4 + 1] = last[texel * 4 + 2] = 100;
+				last[texel * 4 + 3] = 255;
+			}
+			std::vector<const uint8_t*> layers;
+			layers.push_back(&front[0]);
+			layers.push_back(&middle[0]);
+			layers.push_back(&last[0]);
+			decodeLayers(layers, 4, 4, 12, 12, decoded);
+			CHECK(decoded.rgb[(y * 12 + 4) * 3 + 0] == 50);
+			CHECK(decoded.rgb[(y * 12 + 7) * 3 + 0] == 50);
+		}
+
+		// Hole: no layer reaches the threshold (the last layer is drawn anyway).
+		decodeRamp(8, 100, decoded);
+		CHECK(decoded.hole[y * 12 + 3] == 1);
+		CHECK(decoded.rgb[(y * 12 + 3) * 3 + 0] == 100);
+		CHECK(decoded.hole[y * 12 + 5] == 0);
+	}
+
 	// ---- TGA (§6.11 and §6.12) ----
 
 static bool samePixel(const uint8_t* _a, const uint8_t* _b)
@@ -631,6 +702,7 @@ int main()
 	testTGAReaderHonoursOrigin();
 	testTGAReaderRLE();
 	testDumpBufferDescriptor();
+	testDecoderBandFollowsTheGradient();
 	std::printf("cdf_tests: %d checks passed\n", g_checks);
 	return 0;
 }
