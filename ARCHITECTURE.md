@@ -12,6 +12,8 @@ Vocabulaire :
 | **HR** | image d'entrée, haute résolution (`InputData`) |
 | **LR** | textures de sortie, basse résolution (`OutputData`), `HR / facteur entier f` |
 | **Cluster** | zone connexe (4-connexité) de pixels HR de même couleur (à la tolérance `m_colourTolerance` près) |
+| **Zone** | ce qu'une couche dessine : un cluster, ou un cluster réuni aux pixels antialiasés de son contour (B2) |
+| **Couverture** | part d'un pixel couverte par sa zone (1 pour un pixel de zone, 0,5 à 1 pour un pixel de contour rattaché) |
 | **Couche / layer** | une texture LR ; regroupe un ensemble de clusters |
 | **Conflit** | deux clusters liés (voisins à l'échelle LR) affectés à la même couche |
 | **Distance** | distance de Chamfer (3 axial, 4 diagonal) au plus proche pixel d'une couche |
@@ -51,7 +53,10 @@ InputData (RGBA8, W×H)                        OutputData (N × RGBA8, w×h), w 
  │     id = ordre de découverte
  │     → std::vector<ClusterId> (unsigned), taille W×H
  │
- ├─2. graphe de conflits       extractCluster()            ExtractCluster.cpp + VTCluster.hpp
+ │  ├─2. couverture              extractCoverage()           Coverage.cpp
+ │     pixels de contour (mélange de deux zones voisines) rattachés à la
+ │     zone majoritaire ; → zoneIdHR (zones 0..Z−1) + coverageHR (0..255)
+ ├─3. graphe de conflits       extractCluster()            ExtractCluster.cpp + VTCluster.hpp
  │     sommet = cluster, arc pondéré = co-présence dans deux tuiles LR voisines
  │     → ClusterGraph (vecteurs indexés par id de cluster)
  │
@@ -103,6 +108,43 @@ de 1 pixel reliées en serpentin faisait déborder la pile (segfault). Les segme
 sont en `int` (ils étaient en `short`, limités à 32 767). Les identifiants produits
 sont inchangés : ils dépendent de l'ordre du balayage raster, pas de l'ordre de
 remplissage.
+
+### Étape 2 — pixels antialiasés et couverture (`extractCoverage`, `Coverage.cpp`)
+
+ROADMAP B2. Les pixels intermédiaires d'un contour forment, avec le découpage
+exact, autant de micro-clusters (28 141 clusters sur `patrick_star_512`). Ils
+sont traités comme de la **couverture** :
+
+1. Un cluster est **candidat** s'il est plus petit qu'un texel ou s'il n'a aucun
+   pixel intérieur (pas de pixel dont les 4 voisins axiaux sont dans le
+   cluster) : un contour, même long, est fin.
+2. Pour un candidat, on cherche parmi ses voisins (8-connexité) la paire de
+   zones (A, B) qui explique le mieux sa couleur comme un mélange
+   `P = (1−t)·A + t·B` (moindres carrés, résidu maximal par canal). Le candidat
+   est rattaché à A si `t ≤ 0,5`, à B sinon, avec la couverture `255·(1−t)` ou
+   `255·t`, si le résidu est au plus `m_blendTolerance` (12 par défaut).
+3. Les voisins non encore résolus servent d'extrémités : un contour flou est une
+   chaîne de pixels intermédiaires, qui se résout de proche en proche (liste de
+   travail : un candidat est réexaminé quand un voisin est rattaché). Quand
+   tout est rattaché, la position `t` de chaque pixel est recalculée entre les
+   deux zones finales, et le pixel revient à la zone dont il est majoritairement
+   constitué.
+4. Les zones sont numérotées dans l'ordre de découverte de leur cluster racine ;
+   `coverageHR` vaut 255 pour les pixels de zone. Sur `patrick_star_512` :
+   28 141 clusters → 693 zones.
+
+Limites : un trait fin d'une couleur située entre celles de ses deux voisins
+est indistinguable d'un contour antialiasé et est absorbé (erreur de couleur au
+plus `m_blendTolerance`) ; un mélange de trois zones (angle) ou un dégradé
+large laisse des micro-clusters. À cette étape, les pixels rattachés sont
+entièrement dans leur zone : la couverture n'est utilisée qu'à l'étape 5 (B3) ;
+d'ici là, chaque contour est décalé d'au plus un demi-pixel vers l'extérieur.
+
+**Alpha d'entrée** (§6.5) : le canal alpha est une couverture d'une couleur de
+fond uniforme, `m_backgroundColour` (noir par défaut). Si l'image contient un
+pixel non opaque, chaque pixel est composé sur cette couleur avant le
+découpage ; un pixel semi-transparent a alors la couleur d'un mélange et suit le
+traitement ci-dessus. Une image opaque n'est pas modifiée.
 
 ### Étape 3 — graphe de conflits (`extractCluster`, `VTCluster.hpp`)
 
@@ -194,9 +236,11 @@ sans toucher au buffer, que l'appelant doit donc avoir initialisé.
   non nuls.
 - Contrôles **absents** : `m_layer == 0`, dimensions nulles, buffer d'entrée nul
   (`_inputData.m_bufferRGBA8`) et taille des buffers (voir §6).
-- `EncodeConfiguration` contient `m_layer` et `m_colourTolerance` (tolérance de
-  couleur d'un cluster, 0 par défaut, ajoutée par B1) ; le facteur de réduction est
-  implicite dans les dimensions de `OutputData`.
+- `EncodeConfiguration` contient `m_layer`, `m_colourTolerance` (tolérance de
+  couleur d'un cluster, 0 par défaut, B1), `m_blendTolerance` (résidu maximal d'un
+  pixel de contour, 12 par défaut, B2) et `m_backgroundColour` (couleur dont
+  l'alpha d'entrée est une couverture, noir par défaut, B2) ; le facteur de
+  réduction est implicite dans les dimensions de `OutputData`.
 - `EncodeEvent_C8` est toujours émis, après le découpage en clusters : la carte de
   pseudo-luminance qu'il annonçait n'existe plus (B1).
 - `EncodeResult::m_msg` est une chaîne littérale (typée `char*` non const) ou `NULL`.
@@ -377,8 +421,15 @@ et sont traités par la ROADMAP (B3, B2, B2).
    ce point (« avg could be an error »).
 5. **Alpha d'entrée ignoré** : l'antialiasing de l'image source n'est pas exploité
    (il engendre des micro-clusters) et la transparence n'est pas gérée.
+   **Traité (B2)** : l'alpha est une couverture de `m_backgroundColour`, les
+   pixels sont composés sur cette couleur avant le découpage, et les pixels
+   intermédiaires (antialiasés ou semi-transparents) sont rattachés à leur zone
+   majoritaire avec une couverture (`testInputAlphaIsCoverage`).
 6. **Micro-clusters** : aucun filtre ne fusionne les clusters plus petits qu'une
    tuile ; ils génèrent des conflits artificiels et encombrent le graphe.
+   **Traité (B2)** : les pixels de contour sont rattachés à leur zone
+   (`extractCoverage`) ; sur `patrick`, 28 141 clusters deviennent 693 zones
+   (`testAntialiasedPixelsAsCoverage`).
 7. **Bords de l'image** : `extractCluster` parcourt les tuiles (i, j) avec
    i < w-1 et j < h-1. La dernière rangée et la dernière colonne de tuiles sont bien
    lues, en tant que DL, UR ou DR, mais deux adjacences n'y sont jamais comparées :

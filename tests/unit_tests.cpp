@@ -10,6 +10,8 @@
 #include "CDFLibrary.h"
 #include "ExtractCluster.hpp"
 #include "ExtractLayer.hpp"
+#include "FillArea.hpp"
+#include "Coverage.hpp"
 #include "DumpBuffer.hpp"
 #include "tga.h"
 
@@ -160,12 +162,84 @@ namespace
 
 		// A tolerance merges the colours that are close enough.
 		const uint8_t grey[3] = {100, 100, 100}, nearGrey[3] = {105, 100, 98};
+		// Two zones: each texel is covered by one layer only, and keeps its colour.
 		encodeTwoColours(grey, nearGrey, 2, 0, buffers);
-		CHECK(buffers[0][3] > 128 && buffers[0][7] > 128);   // two zones: layer 0 holds one of them
-		CHECK(!(buffers[1][3] > 128 && buffers[1][7] > 128));
+		CHECK((buffers[0][3] > 128) != (buffers[1][3] > 128));
+		CHECK((buffers[0][7] > 128) != (buffers[1][7] > 128));
+		// One zone with the tolerance: both texels inside the same layer, the other layer empty.
 		encodeTwoColours(grey, nearGrey, 2, 7, buffers);
-		CHECK(buffers[0][3] > 128 && buffers[0][7] > 128);   // one zone: both texels inside
-		CHECK(buffers[1][3] == 0);                           // the second layer stays empty
+		CHECK((buffers[0][3] > 128 && buffers[0][7] > 128 && buffers[1][3] == 0)
+		      || (buffers[1][3] > 128 && buffers[1][7] > 128 && buffers[0][3] == 0));
+	}
+
+	// B2: a pixel whose colour is a blend of two neighbouring zones is attached
+	// to its majority zone and gets the coverage of that zone; a thin zone of
+	// a colour that is not a blend stays.
+	void testAntialiasedPixelsAsCoverage()
+	{
+		const uint8_t pink[3] = {252, 136, 111}, black[3] = {0, 0, 0}, grey[3] = {128, 128, 128}, dark[3] = {60, 60, 60};
+		Image image;
+		image.init(16, 8);
+		for(unsigned y = 0; y < 8; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+			{
+				if(x < 6) image.set(x, y, pink[0], pink[1], pink[2]);
+				else if(x == 6) image.set(x, y, 252 * 7 / 10, 136 * 7 / 10, 111 * 7 / 10);   // 70 % pink
+				else if(x == 7) image.set(x, y, 252 * 3 / 10, 136 * 3 / 10, 111 * 3 / 10);   // 70 % black
+				else image.set(x, y, black[0], black[1], black[2]);
+			}
+		std::vector<ClusterId> zones(image.width * image.height);
+		CHECK(tagCluster(&zones[0], &image.rgba[0], image.width, image.height, 0) == 4);
+		std::vector<uint8_t> coverage;
+		CHECK(extractCoverage(zones, coverage, &image.rgba[0], image.width, image.height, 16, 12) == 2);
+		const size_t left = 3, blendLeft = 6, blendRight = 7, right = 12;
+		CHECK(zones[left] != zones[right]);
+		CHECK(zones[blendLeft] == zones[left]);
+		CHECK(zones[blendRight] == zones[right]);
+		CHECK(coverage[left] == 255 && coverage[right] == 255);
+		CHECK(coverage[blendLeft] > 170 && coverage[blendLeft] < 190);   // 0.7 x 255
+		CHECK(coverage[blendRight] > 170 && coverage[blendRight] < 190);
+
+		// A one pixel line whose colour is not a blend of its neighbours stays a zone.
+		for(unsigned y = 0; y < 8; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+				image.set(x, y, x == 8 ? dark[0] : grey[0], x == 8 ? dark[1] : grey[1], x == 8 ? dark[2] : grey[2]);
+		CHECK(tagCluster(&zones[0], &image.rgba[0], image.width, image.height, 0) == 3);
+		CHECK(extractCoverage(zones, coverage, &image.rgba[0], image.width, image.height, 16, 12) == 3);
+		CHECK(zones[8] != zones[7] && zones[8] != zones[9]);
+		CHECK(coverage[8] == 255);
+	}
+
+	// B2: the input alpha is a coverage of the background colour.
+	void testInputAlphaIsCoverage()
+	{
+		Image image;
+		image.init(8, 8);
+		image.fill(200, 0, 0);
+		for(size_t i = 3; i < image.rgba.size(); i += 4)
+			image.rgba[i] = 0;   // fully transparent red
+		InputData input;
+		input.m_width = 8;
+		input.m_height = 8;
+		input.m_bufferRGBA8 = &image.rgba[0];
+		std::vector<std::vector<uint8_t> > buffers(1, std::vector<uint8_t>(2 * 2 * 4, 0));
+		OutputData output;
+		output.m_width = 2;
+		output.m_height = 2;
+		output.m_bufferRGBA8[0] = &buffers[0][0];
+		EncodeConfiguration config;
+		config.m_layer = 1;
+		EncodeResult result;
+		EncodeCDF(result, config, output, input);
+		CHECK(result.m_status == EncodeResult::EncodeStatus_Success);
+		CHECK(buffers[0][0] == 0 && buffers[0][1] == 0 && buffers[0][2] == 0);   // default background: black
+		config.m_backgroundColour[0] = config.m_backgroundColour[1] = config.m_backgroundColour[2] = 255;
+		EncodeCDF(result, config, output, input);
+		CHECK(buffers[0][0] == 255 && buffers[0][1] == 255 && buffers[0][2] == 255);
+		// An opaque image keeps its colours whatever the background.
+		image.fill(200, 0, 0);
+		EncodeCDF(result, config, output, input);
+		CHECK(buffers[0][0] == 200 && buffers[0][1] == 0 && buffers[0][2] == 0);
 	}
 
 	// §6.2 and §6.8: rejected configurations.
@@ -400,6 +474,9 @@ int main()
 	testEncodeOneTexelOutput();
 	testEncodeRejectsInvalidParameters();
 	testSumOfConflictsCountsEachPairOnce();
+	testSplitsOnColourNotLuminance();
+	testAntialiasedPixelsAsCoverage();
+	testInputAlphaIsCoverage();
 	testTGAReaderHonoursOrigin();
 	testTGAReaderRLE();
 	testDumpBufferDescriptor();

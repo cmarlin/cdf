@@ -49,9 +49,11 @@ namespace
 		std::string update;
 		bool allowChange;
 		unsigned colourTolerance;
+		unsigned blendTolerance;
+		std::string background;
 		std::string filter;
 		std::vector<std::string> images;
-		Options() : factor(4), layers(3), corpus(false), table(false), allowChange(false), colourTolerance(0) {}
+		Options() : factor(4), layers(3), corpus(false), table(false), allowChange(false), colourTolerance(0), blendTolerance(12) {}
 	};
 
 	struct TestCase
@@ -67,6 +69,8 @@ namespace
 			"  --factor f        reduction factor (default 4)\n"
 			"  --layers N        number of layers (default 3)\n"
 			"  --colour-tolerance T  max channel difference inside a zone (default 0: exact colour)\n"
+			"  --blend-tolerance T  max channel difference of an antialiased pixel from the blend of its neighbours (default 12)\n"
+			"  --background R,G,B  colour the input alpha is a coverage of (default 0,0,0)\n"
 			"  --corpus          add the synthetic corpus and the Patrick Star image (both orientations)\n"
 			"  --filter TEXT     only run the cases whose name contains TEXT\n"
 			"  --outdir DIR      write the decoded image and the error map of every case as TGA\n"
@@ -124,6 +128,8 @@ namespace
 			else if(arg == "--layers" && i + 1 < _argc) _options.layers = (unsigned)std::atoi(_argv[++i]);
 			else if(arg == "--corpus") _options.corpus = true;
 			else if(arg == "--colour-tolerance" && i + 1 < _argc) _options.colourTolerance = (unsigned)std::atoi(_argv[++i]);
+			else if(arg == "--blend-tolerance" && i + 1 < _argc) _options.blendTolerance = (unsigned)std::atoi(_argv[++i]);
+			else if(arg == "--background" && i + 1 < _argc) _options.background = _argv[++i];
 			else if(arg == "--outdir" && i + 1 < _argc) _options.outdir = _argv[++i];
 			else if(arg == "--table") _options.table = true;
 			else if(arg == "--baseline" && i + 1 < _argc) _options.baseline = _argv[++i];
@@ -271,6 +277,9 @@ namespace
 		EncodeConfiguration config;
 		config.m_layer = _options.layers;
 		config.m_colourTolerance = _options.colourTolerance;
+		config.m_blendTolerance = _options.blendTolerance;
+		if(!_options.background.empty())
+			std::sscanf(_options.background.c_str(), "%hhu,%hhu,%hhu", &config.m_backgroundColour[0], &config.m_backgroundColour[1], &config.m_backgroundColour[2]);
 		EncodeResult result;
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 		silenceStdout(true);
