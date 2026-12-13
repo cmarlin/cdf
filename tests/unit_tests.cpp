@@ -13,6 +13,7 @@
 #include "ExtractCluster.hpp"
 #include "ExtractLayer.hpp"
 #include "DumpBuffer.hpp"
+#include "CellSolver.hpp"
 #include "tga.h"
 #include "Verify.hpp"
 
@@ -558,6 +559,222 @@ static bool samePixel(const uint8_t* _a, const uint8_t* _b)
 		CHECK(std::string(formatReport(report)).find("contract violated") != std::string::npos);
 	}
 
+	// ---- Guaranteed mode: cell solver (ROADMAP G4) ----
+
+	// Zone maps of the trap cases, on a 24 x 24 image (f = 4: 6 x 6 texels,
+	// 7 x 7 cells, texel (i, j) centred on the pixel corner (4i + 2, 4j + 2)).
+	// _case 0: three vertical bands separated at x = 10 and x = 18, the
+	// centres of the texel columns 2 and 4, which are active for both zones
+	// they separate. _case 1: cross whose junction is the centre of texel
+	// (2, 2), pixel corner (10, 10). _case 2: cross on the cell boundary
+	// x = 8, y = 8. _case 3: Y junction: zones 0 (left) and 1 (right) above
+	// row 12, a stem of 4 pixels (zone 2) below, from x = 10 to 13.
+	std::vector<int> trapZoneMap(unsigned _case)
+	{
+		std::vector<int> zones(24 * 24, 0);
+		for(unsigned y = 0; y < 24; ++y)
+			for(unsigned x = 0; x < 24; ++x)
+			{
+				int z = 0;
+				if(_case == 0)
+					z = x < 10 ? 0 : (x < 18 ? 1 : 2);
+				else if(_case == 1)
+					z = (x < 10 ? 0 : 1) + (y < 10 ? 0 : 2);
+				else if(_case == 2)
+					z = (x < 8 ? 0 : 1) + (y < 8 ? 0 : 2);
+				else if(y <= 12)
+					z = x < 12 ? 0 : 1;
+				else
+					z = (x >= 10 && x < 14) ? 2 : (x < 10 ? 0 : 1);
+				zones[y * 24 + x] = z;
+			}
+		return zones;
+	}
+
+	// Runs the solver on a zone map with the given initial projection (zone
+	// -> layer) and the shape rule off unless stated otherwise.
+	void solveTrap(CellProblem& _problem, CellSolverReport& _report, std::vector<int>& _owners,
+	               const std::vector<int>& _zones, unsigned _zoneCount, const unsigned* _layerOf,
+	               unsigned _layers, bool _checkShape = false)
+	{
+		CellSolverSettings settings;
+		settings.factor = 4;
+		settings.layers = _layers;
+		settings.checkShape = _checkShape;
+		CHECK(buildCellProblem(_problem, _zones, 24, 24, _zoneCount, settings));
+		std::vector<unsigned> layerOf(_zoneCount);
+		for(unsigned z = 0; z < _zoneCount; ++z)
+			layerOf[z] = _layerOf[z];
+		CHECK(solveCells(_report, _owners, _problem, layerOf, settings));
+		CHECK(_owners.size() == (size_t)_layers * _problem.texW * _problem.texH);
+		CHECK(_report.cellCount == 49);
+	}
+
+	unsigned violatingCells(const CellProblem& _problem, const std::vector<int>& _owners, const CellSolverSettings& _settings)
+	{
+		unsigned count = 0;
+		for(unsigned c = 0; c < _problem.cellW * _problem.cellH; ++c)
+			count += checkCellRules(_problem, _owners, c, _settings) != 0;
+		return count;
+	}
+
+	// Three bands, two layers (zones 0 and 2 in layer 0, zone 1 in layer 1):
+	// no conflict, every cell satisfies the rules. The texels of the columns
+	// 2 and 4 sit on the boundaries and are active for both zones they
+	// separate: each is owned by one of them per layer. A texel inactive for
+	// every zone of a layer belongs to nobody.
+	void testCellSolverBands()
+	{
+		CellProblem problem;
+		CellSolverReport report;
+		std::vector<int> owners;
+		const unsigned layerOf[3] = { 0, 1, 0 };
+		CellSolverSettings settings;
+		settings.factor = 4;
+		settings.layers = 2;
+		solveTrap(problem, report, owners, trapZoneMap(0), 3, layerOf, 2, true);
+		CHECK(report.initialConflictCells == 0);
+		CHECK(report.componentCount == 0);
+		CHECK(report.solved());
+		CHECK(violatingCells(problem, owners, settings) == 0);
+		const size_t layer1 = problem.texW * problem.texH;
+		const unsigned left = problem.texelIndex(2, 2), right = problem.texelIndex(4, 2);
+		CHECK(problem.isActive(left, 0) && problem.isActive(left, 1) && !problem.isActive(left, 2));
+		CHECK(problem.isActive(right, 1) && problem.isActive(right, 2) && !problem.isActive(right, 0));
+		CHECK(owners[left] == 0 && owners[layer1 + left] == 1);
+		CHECK(owners[right] == 2 && owners[layer1 + right] == 1);
+		CHECK(owners[problem.texelIndex(1, 2)] == 0);        // inside zone 0
+		CHECK(owners[layer1 + problem.texelIndex(1, 2)] == -1);  // inactive for zone 1: nobody
+		CHECK(owners[problem.texelIndex(3, 2)] == -1);        // inside zone 1 only
+		CHECK(owners[layer1 + problem.texelIndex(3, 2)] == 1);
+	}
+
+	// Cross on a texel centre, without the shape rule: the junction texel is
+	// active for the four zones, so each layer must be uniform of a distinct
+	// zone around it. Started with zones 0 and 1 in the same layer (a
+	// conflicting projection), N = 4 solves the component and the junction
+	// texel is owned by the four zones in four distinct layers; N = 3 is
+	// unsolvable and the kernel is irreducible and made of cells of the
+	// component.
+	void testCellSolverCross()
+	{
+		CellProblem problem;
+		CellSolverReport report;
+		std::vector<int> owners;
+		const unsigned layerOf4[4] = { 0, 0, 2, 3 };
+		solveTrap(problem, report, owners, trapZoneMap(1), 4, layerOf4, 4);
+		CHECK(report.initialConflictCells > 0);
+		CHECK(report.componentCount == 1);
+		CHECK(report.solvedComponents == 1);
+		CHECK(report.solved());
+		CHECK(report.kernels.empty());
+		CellSolverSettings settings;
+		settings.factor = 4;
+		settings.layers = 4;
+		settings.checkShape = false;
+		CHECK(violatingCells(problem, owners, settings) == 0);
+		const unsigned junction = problem.texelIndex(2, 2);
+		for(unsigned z = 0; z < 4; ++z)
+			CHECK(problem.isActive(junction, z));
+		bool seen[4] = { false, false, false, false };
+		for(unsigned k = 0; k < 4; ++k)
+		{
+			const int z = owners[k * problem.texW * problem.texH + junction];
+			CHECK(z >= 0 && z < 4 && !seen[z]);
+			seen[z] = true;
+		}
+
+		const unsigned layerOf3[4] = { 0, 1, 2, 0 };
+		solveTrap(problem, report, owners, trapZoneMap(1), 4, layerOf3, 3);
+		CHECK(report.componentCount == 1);
+		CHECK(report.unsolvableComponents == 1);
+		CHECK(!report.solved());
+		CHECK(report.kernels.size() == 1);
+		CHECK(report.kernels[0].irreducible);
+		CHECK(!report.kernels[0].cells.empty());
+		for(size_t i = 0; i < report.kernels[0].cells.size(); ++i)
+			CHECK(report.cellStatus[report.kernels[0].cells[i]] == 2);
+
+		// With the shape rule, the four cells around the junction hold the
+		// right angle of their zone, which the bilinear interpolation of the
+		// field cannot reproduce: with one zone per layer (each cell uniform
+		// of its zone), the four junction cells fail (b) and the component
+		// is unsolvable; the report blames the rule (b).
+		const unsigned layerOf4b[4] = { 0, 1, 2, 3 };
+		solveTrap(problem, report, owners, trapZoneMap(1), 4, layerOf4b, 4, true);
+		CHECK(report.ruleB == 4);
+		CHECK(report.shapeFailures > 0);
+		CHECK(!report.solved());
+		CHECK(report.unsolvableComponents == 1);
+	}
+
+	// Cross on a cell boundary: the texel (2, 2) touches the four zones and
+	// its four surrounding cells share it, so the four zones need four
+	// distinct layers: N = 4 is conflict free, N = 3 is unsolvable.
+	void testCellSolverCrossOnCellBoundary()
+	{
+		CellProblem problem;
+		CellSolverReport report;
+		std::vector<int> owners;
+		const unsigned layerOf4[4] = { 0, 1, 2, 3 };
+		solveTrap(problem, report, owners, trapZoneMap(2), 4, layerOf4, 4);
+		CHECK(report.initialConflictCells == 0);
+		CHECK(report.solved());
+		const unsigned layerOf3[4] = { 0, 1, 2, 0 };
+		solveTrap(problem, report, owners, trapZoneMap(2), 4, layerOf3, 3);
+		CHECK(report.unsolvableComponents == 1);
+		CHECK(report.kernels.size() == 1);
+		CHECK(!report.solved());
+	}
+
+	// Y junction: the stem cells are sandwiched between a texel active for
+	// zones 0 and 2 and one active for zones 1 and 2, which forces three
+	// distinct layers. Started with zones 0 and 1 in the same layer, N = 3
+	// solves the component; N = 2 is unsolvable.
+	void testCellSolverYJunction()
+	{
+		CellProblem problem;
+		CellSolverReport report;
+		std::vector<int> owners;
+		const unsigned layerOf3[3] = { 0, 0, 2 };
+		solveTrap(problem, report, owners, trapZoneMap(3), 3, layerOf3, 3);
+		CHECK(report.initialConflictCells > 0);
+		CHECK(report.solvedComponents == 1);
+		CHECK(report.solved());
+		CellSolverSettings settings;
+		settings.factor = 4;
+		settings.layers = 3;
+		settings.checkShape = false;
+		CHECK(violatingCells(problem, owners, settings) == 0);
+		const unsigned layerOf2[3] = { 0, 1, 0 };
+		solveTrap(problem, report, owners, trapZoneMap(3), 3, layerOf2, 2);
+		CHECK(report.unsolvableComponents == 1);
+		CHECK(!report.solved());
+		CHECK(report.kernels.size() == 1 && !report.kernels[0].cells.empty());
+	}
+
+	// Initial projection from the best effort pipeline: on three bands of
+	// distinct greys, the greedy puts the middle band (in conflict with both
+	// others) on another layer than its neighbours, which are not in
+	// conflict and share a layer.
+	void testCellSolverGreedyLayerOf()
+	{
+		Image image;
+		image.init(24, 24);
+		for(unsigned y = 0; y < 24; ++y)
+			for(unsigned x = 0; x < 24; ++x)
+			{
+				const unsigned char g = (unsigned char)(x < 8 ? 32 : (x < 16 ? 160 : 224));
+				image.set(x, y, g, g, g);
+			}
+		std::vector<unsigned> layerOf;
+		CHECK(greedyLayerOf(layerOf, &image.rgba[0], 24, 24, 4, 2));
+		CHECK(layerOf.size() == 3);
+		CHECK(layerOf[0] == layerOf[2]);            // the outer bands are not in conflict
+		CHECK(layerOf[1] != layerOf[0]);            // the middle band conflicts with both
+		CHECK(!greedyLayerOf(layerOf, &image.rgba[0], 24, 24, 5, 2));
+	}
+
 int main()
 {
 	testExtractClusterNonSquareFactors();
@@ -573,6 +790,11 @@ int main()
 	testVerifyRuleR2Bands();
 	testVerifyRuleR2CrossOnTexelCentre();
 	testVerifyViolationMap();
+	testCellSolverBands();
+	testCellSolverCross();
+	testCellSolverCrossOnCellBoundary();
+	testCellSolverYJunction();
+	testCellSolverGreedyLayerOf();
 	std::printf("cdf_tests: %d checks passed\n", g_checks);
 	return 0;
 }

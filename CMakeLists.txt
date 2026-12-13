@@ -15,6 +15,7 @@ add_library(CDFLibrary STATIC
 	CDFLibrary/src/FillArea.cpp
 	CDFLibrary/src/SplitColorToLayer.cpp
 	CDFLibrary/src/Verify.cpp
+	CDFLibrary/src/CellSolver.cpp
 )
 target_include_directories(CDFLibrary PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/CDFLibrary)
 

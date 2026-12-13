@@ -233,7 +233,7 @@ rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 
 Deux chaînes de build coexistent, avec la même liste de sources pour la bibliothèque
 (`CDFLibrary.cpp`, `ExtractCluster.cpp`, `ExtractLayer.cpp`, `FillArea.cpp`,
-`SplitColorToLayer.cpp`, `Verify.cpp`) et pour le tester (`CDFTester.cpp`,
+`SplitColorToLayer.cpp`, `Verify.cpp`, `CellSolver.cpp`) et pour le tester (`CDFTester.cpp`,
 `DumpBuffer.cpp`). CMake construit en plus `cdf_verify` (outils du mode garanti,
 §7).
 
@@ -483,3 +483,18 @@ l'instant celle de l'étape 1–2 ci-dessus (`segmentZones`, à remplacer par le
 zones B1/B2) : les rapports du corpus (`docs/guaranteed_mode.md`, §9) restent
 dominés par ses micro-zones. Un test `ctest` (`cdf_verify_patrick`) lance l'outil
 sur `tests/data/patrick_star_512.tga`.
+
+**Solveur exact (G4)** : `CDFLibrary/src/CellSolver.{hpp,cpp}` (bibliothèque,
+sans outil en ligne de commande à ce stade). À partir d'une carte de zones et
+d'une affectation initiale des zones aux couches (le glouton `extractLayers`
+actuel via `greedyLayerOf`, en attendant B5), il construit le modèle de cellules
+du document (§3 et §8), projette la table `owner(k, t)` (un texel n'appartient
+qu'à une zone pour laquelle il est actif), relève les cellules en conflit,
+résout exactement chaque composante en conflit par recherche avec retour
+arrière (fermeture 3 × 3 de la condition (d), croissance et relâchement des
+cellules voisines, revérification des règles après chaque choix) et réduit les
+composantes insolubles en un noyau de conflit irréductible. La recherche est
+bornée (pas, cellules ajoutées) et les composantes qui dépassent la borne sont
+déclarées telles. Les tests unitaires vérifient des cas construits à la main
+(bandes, croix, jonction en Y, règle (b)). L'écriture des textures à partir de
+la table n'est pas faite : elle dépend de B3.

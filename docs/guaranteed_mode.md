@@ -107,13 +107,31 @@ soit la géométrie des zones.
 ## 3. Propriété et conditions d'une cellule
 
 Dans une cellule `C`, pour la couche `k`, on note `O(C, k)` l'ensemble des
-propriétaires non vides de ses coins. La couche `k` est, dans `C` :
+propriétaires non vides de ses coins. Un texel **n'est propriété que s'il est
+actif pour son propriétaire** : un texel inactif est transparent pour toutes
+les zones, quelle que soit sa valeur, et appartient à personne (`owner = ∅`).
+C'est la convention de la représentation (§8) : elle est nécessaire, car deux
+cellules voisines uniformes de deux zones absentes distinctes dans la même
+couche (donc transparentes toutes deux) partagent un texel inactif pour ces
+deux zones, et chacune doit pouvoir le compter comme « sans autre zone ». La
+couche `k` est, dans `C` :
 
-- **uniforme** de zone `Z` si `O(C, k) = {Z}` et si les quatre coins ont
-  `owner = Z` (aucun `∅`) ;
+- **uniforme** de zone `Z` si `O(C, k) = {Z}` (aucun coin n'appartient à une
+  autre zone) et si tout coin actif pour `Z` a `owner = Z` ; les coins
+  inactifs pour `Z` sont libres (`owner = Z` ou `∅`, le texel est transparent
+  pour `Z` de toute façon) ;
 - **vide** si les quatre coins ont `owner = ∅` ;
 - **mixte** dans tous les autres cas (deux propriétaires distincts, ou un
-  propriétaire et un `∅`).
+  propriétaire avec un coin actif pour lui laissé à `∅`).
+
+**Limite connue (couleur des texels inactifs).** Le modèle garantit le champ
+(alpha) et l'interdiction de mélanger deux champs dans une cellule ; il ne fixe
+pas la couleur RGB d'un texel inactif partagé par deux cellules uniformes de
+zones différentes. Cette couleur n'intervient que par interpolation, avec un
+poids faible, dans les pixels de la bande antialiasing de la cellule ; B2
+(recouvrement) et l'écriture des textures (G7) devront la choisir (la couleur
+locale du pixel sous le texel est le choix naturel, c'est ce que fait
+l'encodeur actuel).
 
 Une zone `Z ∈ S(C)` est **desservie** dans `C` par la couche `k` si la couche
 `k` est uniforme de zone `Z` dans `C`. La zone est desservie **à l'avant** si
@@ -130,17 +148,24 @@ seul champ `D_Z` et de la seule couleur de `Z` : c'est la couche qui redessine
 `Z`. Une couche mixte mélange deux champs ou deux couleurs et n'a de sens que
 là où elle est transparente (condition d).
 
-**(b) Forme.** La couche `k` est uniforme de `Z` dans `C` et au moins un coin est
-actif pour `Z` : l'interpolation bilinéaire de `D_Z` à partir des quatre coins
-doit approcher `D_Z` lui-même. Précisément, pour tout pixel `p` de `C` :
+**(b) Forme.** La couche `k` est uniforme de `Z` dans `C` et au moins un coin
+est actif pour `Z` : l'interpolation bilinéaire de `D_Z` à partir des quatre coins
+doit approcher `D_Z` lui-même là où ce champ décide de la couleur. Précisément,
+pour tout pixel `p` de `C` tel que `|D_Z(p)| ≤ β + ½` ou `|bilin(p)| ≤ β + ½`
+(la bande d'antialiasing, où l'alpha n'est pas saturé) :
 
 > `| bilin(D_Z aux quatre coins de C, p) − D_Z(p) | ≤ ½ pixel.`
 
-C'est la traduction exacte de « un seul bord, à peu près droit » : la condition
-porte sur le champ, pas sur la géométrie, et elle est vérifiable numériquement
-pour chaque couple (cellule, zone). Elle ne dépend pas de l'affectation des
-couches, seulement de la forme de `Z` autour de `C`. Si aucun coin n'est actif,
-la condition est vide (couche transparente dans `C`, §2).
+Hors de la bande, la couche est opaque ou transparente quelle que soit la
+valeur du champ : l'écart n'y a pas d'effet. C'est le cas des bandes de bord,
+où le décodeur réplique la colonne de texels 0 : le champ y est celui de
+`x = f/2`, décalé de jusqu'à 2 pixels, sans conséquence tant que la frontière
+est loin. C'est la traduction exacte de « un seul bord, à peu près droit » :
+la condition porte sur le champ, pas sur la géométrie, et elle est
+vérifiable numériquement pour chaque couple (cellule, zone). Elle ne dépend
+pas de l'affectation des couches, seulement de la forme de `Z` autour de `C`.
+Si aucun coin n'est actif, la condition est vide (couche transparente dans
+`C`, §2).
 
 **(c) Couverture.** La dernière couche est toujours visible là où aucune couche
 avant n'est opaque. Dans `C`, soit elle desservie une zone présente à l'avant :
@@ -154,11 +179,13 @@ couche mixte ou uniforme d'une zone absente de `C` est permise **seulement** dan
 ce second cas : sa couleur n'apparaît alors que dans la bande.
 
 **(d) Transparence des couches mixtes.** Pour toute couche `k < N − 1` non
-uniforme dans `C` (mixte ou vide de propriétaire mais avec un coin actif) :
+uniforme dans `C` :
 
-> `tout coin t de C tel que owner(k, t) = Z est inactif pour Z : D_Z(t) < −β.`
+> `C n'a aucun coin propriété et actif pour son propriétaire.`
 
-Un coin `∅` est inactif par construction (`alpha = 0`). La condition (d)
+Avec la convention « propriété ⇒ actif », (d) revient à : une couche avant non
+uniforme n'a aucun coin propriété. Un coin `∅` est inactif par construction
+(`alpha = 0`). La condition (d)
 n'est pas une contrainte sur la géométrie mais sur l'affectation : elle impose
 que les coins actifs d'une zone, dans une couche, viennent toujours par blocs
 `3 × 3` (les quatre cellules qui partagent un texel actif sont toutes uniformes
@@ -351,46 +378,104 @@ changeront.
 
 ## 8. Le solveur (G4)
 
-**Variables.** `owner(k, t)` pour chaque texel `t` et chaque couche `k < N`.
-Le domaine de `t` est `{∅} ∪ {Z : Z a un pixel dans le carré de `3f × 3f`
-pixels centré sur `t`}` : une zone plus loin ne peut être ni présente dans les
-cellules de `t`, ni active en un coin de ces cellules.
+Implémenté dans `CDFLibrary/src/CellSolver.{hpp,cpp}` ; tests sur des cas
+construits à la main dans `tests/unit_tests.cpp` (section « Guaranteed mode:
+cell solver »).
 
-**Contraintes.** (a), (c) et (d) pour chaque cellule ; (b) est une propriété
-géométrique précalculée par couple (cellule, zone), que le solveur peut
-interdire comme cellule uniforme.
+**Géométrie.** `buildCellProblem` construit, à partir d'une carte de zones
+(indice par pixel) : les cellules `(ci, cj)`, `0 ≤ ci ≤ w`, `0 ≤ cj ≤ h`, la
+cellule `(0, j)` étant la bande de bord gauche et `(ci, 0)` la bande du haut
+(les coins sont bornés aux texels existants, comme le fait le décodeur) ; la
+cellule `(ci, cj)` couvre les pixels `x ∈ [f·ci − f/2, f·ci + f/2)`, ses coins
+sont les texels `(ci − 1..ci, cj − 1..cj)` ; `S(C)` ; le domaine de chaque
+texel (zones ayant un pixel dans le carré `3f × 3f` centré sur lui) ; et
+l'**activité** de chaque texel pour les zones de son domaine : le centre du
+texel est à distance `≤ β` du carré d'un pixel de la zone (coordonnées de
+centres de pixels, `β = 1` par défaut, paramètre). Les distances sont
+euclidiennes exactes, calculées en brute dans un rayon `3f + 1` pixels (seule
+la règle (b) en a besoin, et seulement près de la frontière).
 
-**Solution initiale.** Le glouton `extractLayers` affecte une couche `ℓ(Z)` à
-chaque zone. On projette : `owner(k, t) = Z` pour la zone `Z` de couche `ℓ(Z) = k`
-qui a le plus de pixels dans la fenêtre de `t` (à égalité, la plus proche du
-centre de `t`). Les cellules dont une contrainte échoue sont **en conflit**.
+**Variables.** La table `owner(k, t)`, `t` actif pour son propriétaire ou `∅`
+(§3), et pour chaque cellule et couche un **état** : non affecté, mixte
+(y compris vide), ou uniforme de `Z`. Les cellules hors des composantes en
+conflit gardent leur état initial, sauf si la fermeture les atteint (ci-dessous).
 
-**Recherche.** Les cellules en conflit sont groupées en **composantes** par
-adjacence (deux cellules sont adjacentes si elles partagent un texel, donc
-voisines à huit). Pour une composante, les variables sont les texels de ses
-cellules ; les contraintes sont ses cellules et leurs voisines (qui partagent
-des texels avec elles). Les autres texels gardent la valeur initiale. Une
-recherche avec retour arrière parcourt les variables cellule par cellule,
-valeur initiale d'abord, et propage la fermeture `3 × 3` de (d) : poser
-`owner(k, t) = Z` avec `t` actif pour `Z` fixe les huit voisins de `t` à `Z`
-dans la couche `k`. Chaque cellule complète est vérifiée par (a), (c) et (d).
+**Solution initiale.** En l'absence de B5, la projection initiale est celle du
+glouton actuel : `greedyLayerOf` exécute la segmentation et `extractLayers` du
+pipeline « best effort » sur les mêmes zones et renvoie `ℓ(Z)` ; puis
+`owner(k, t) = Z` pour la zone `Z` de couche `k` ayant le plus de pixels dans la
+fenêtre de `t` (à égalité la plus petite), seulement si `t` est actif pour
+`Z`. Les cellules dont une règle échoue sur cette table sont **en conflit** ;
+elles sont groupées en **composantes** par connexion 8 (deux cellules sont
+adjacentes si elles partagent un texel).
+
+**Recherche.** Pour une composante, un parcours en profondeur énumère, cellule
+par cellule (ordre raster, état initial d'abord), le produit des choix par
+couche : uniforme de l'une des zones offertes, ou mixte. Sont offertes les
+zones de `S(C)` puis les zones actives en un coin de `C` (une cellule peut
+devoir être uniforme d'une zone absente, transparente pour elle, parce qu'un
+voisin le impose), en écartant celles qui échouent à (b) si la règle est
+activée. Poser `U_Z` dans la couche `k` :
+
+- écrit `owner(k, t) = Z` sur les coins actifs pour `Z`, et exige qu'aucun coin
+  inactif pour `Z` ne soit propriété d'une autre zone ;
+- propage la **fermeture** de (d) : autour d'un texel actif pour `Z` ainsi
+  possédé, les quatre cellules sont uniformes de `Z` dans la couche `k` ;
+  une cellule hors de la composante devient une variable (**croissance**) et
+  les propriétaires que ses couches uniformes initiales réclamaient sont
+  relâchés, sauf si une autre cellule uniforme autour du texel les impose
+  encore ;
+- si un coin inactif pour `Z` est possédé par `Z'`, les cellules autour
+  uniformes de `Z'` dans cette couche et hors de la composante sont
+  **relâchées** (elles deviennent des variables, servies ailleurs) ; une
+  cellule de la composante déjà affectée, ou fixée pour la réduction du noyau,
+  rend le choix impossible.
+
+Poser « mixte » met les coins à `∅`, sauf ceux qu'une cellule voisine
+uniforme impose. Après chaque choix, toute cellule entièrement affectée dont les
+règles ont pu changer (autour des texels modifiés, autour des cellules
+modifiées, et leurs voisines) est revérifiée par (a), (b), (c), (d) ; un choix
+accepté suivi d'un échec plus bas est annulé avant le choix suivant. La
+recherche est donc exacte sur la composante et sa fermeture ; elle est
+exponentielle dans le pire cas et bornée par deux limites (nombre de pas, nombre
+de cellules ajoutées par croissance ou relâchement, 256 par défaut) : une
+composante qui en dépasse une est déclarée **bornée** (non résolue, sans noyau).
+
+**Cas construits** (24 × 24, `f = 4`, sans la règle (b) sauf mention) :
+
+| Cas | Projection initiale | Résultat |
+|---|---|---|
+| Trois bandes verticales (frontières sur les centres des texels, actifs pour les deux zones qu'ils séparent), `N = 2` | zones 0 et 2 en couche 0 | aucun conflit ; chaque texel frontière appartient à une zone par couche |
+| Croix dont le croisement est le centre du texel (2, 2), actif pour les 4 zones | zones 0 et 1 en couche 0 (conflit) | `N = 4` : résolu (103 pas), le texel central appartient aux 4 zones dans 4 couches distinctes ; `N = 3` : insoluble, noyau irréductible |
+| Croix dont le croisement est le centre de la cellule (texel (2, 2) partagé par les 4 zones) | une zone par couche | `N = 4` : aucun conflit ; `N = 3` : insoluble |
+| Jonction en Y : deux zones au-dessus, tige de 4 pixels (zone 2) ; les cellules de la tige sont prises entre un texel actif pour {0, 2} et un texel actif pour {1, 2} | zones 0 et 1 en couche 0 (conflit) | `N = 3` : résolu ; `N = 2` : insoluble (trois couches distinctes imposées) |
+| Croix avec la règle (b), `N = 4` | une zone par couche | insoluble : les 4 cellules du croisement échouent à (b) (angle droit vif, cf. R1) |
+
+**Sur une image réelle.** `patrick_star_512.tga` avec la segmentation de
+remplacement (§9, 13 556 zones) : 2 608 cellules en conflit en 12 composantes,
+`N = 3` : 3 composantes insolubles et 9 bornées, 0,14 s ; `N = 4` : 11 bornées,
+0,17 s. Les composantes sont vastes (des centaines de cellules) car la
+segmentation de remplacement crée des zones d'un pixel de large autour de
+chaque contour, que la fermeture relie sur de longues distances ; la mesure
+sera refaite avec les zones B1/B2.
 
 **Noyau de conflit.** Si une composante n'a pas de solution, le solveur
 renvoie son **noyau** : un ensemble de cellules dont les contraintes, à elles
-seules, sont contradictoires. Il est obtenu en retirant les cellules une à une
-et en résolvant à nouveau : une cellule retirée qui laisse le problème
-insatisfaisable est ôtée du noyau. Le noyau est **irréductible** (retirer une
-cellule de plus le rend satisfaisable), pas minimal en nombre de cellules.
-Pour les grandes composantes, la réduction est bornée et le noyau renvoyé est
-la composante entière, ce que le rapport indique.
+seules avec toutes les autres cellules en conflit fixées à leur état initial,
+sont contradictoires. Il est obtenu en retirant les cellules une à une et en
+résolvant à nouveau : une cellule retirée qui laisse le problème insatisfaisable
+est ôtée du noyau. Le noyau est **irréductible** (retirer une cellule de plus le
+rend satisfaisable pour l'ordre essayé), pas minimal en nombre de cellules.
+La réduction n'est tentée que pour les composantes d'au plus 32 cellules
+(`maxKernelCells`) ; sinon le noyau est la composante entière et le rapport
+l'indique. Le noyau sert à la correction (G6) : les zones des cellules du noyau
+sont celles qu'il faut fusionner ou épaissir.
 
-Le noyau sert à la correction (G6) : les zones des cellules du noyau sont
-celles qu'il faut fusionner ou épaissir.
-
-**Sortie.** La table `owner(k, t)` et un rapport : cellules en conflit,
-composantes, solutions trouvées, noyaux. L'écriture des textures (par couche,
-en ne regardant que les zones des texels propriétaires) utilisera le calcul de
-distance de B3 et n'est pas faite par le solveur.
+**Sortie.** La table `owner(k, t)` et un rapport (`CellSolverReport`) :
+cellules, cellules en conflit par règle, composantes, composantes résolues,
+insolubles ou bornées, noyaux, pas de recherche. L'écriture des textures (par
+couche, en ne regardant que les zones des texels propriétaires) utilisera le
+calcul de distance de B3 et n'est pas faite par le solveur.
 
 ---
 
@@ -469,5 +554,5 @@ Lecture :
 |---|---|
 | G1 Modèle | Ce document |
 | G3 Vérificateur | Livré : `CDFLibrary/src/Verify.cpp`, `tools/cdf_verify.cpp`, tests dans `tests/unit_tests.cpp` et `ctest` (`cdf_verify_patrick`), rapport du corpus au §9. Segmentation des zones : placeholder (§9) |
-| G4 Solveur | `CDFLibrary/src/CellSolver.cpp` |
+| G4 Solveur | Livré : `CDFLibrary/src/CellSolver.{hpp,cpp}`, tests sur cas construits dans `tests/unit_tests.cpp`, modèle et mesures au §8. Écriture des textures non faite (B3). Projection initiale : glouton actuel (B5 à venir) |
 | G5 Mesures | Voir §11 |
