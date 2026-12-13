@@ -171,6 +171,10 @@ void main() {
 
     // Page parameters (tools/render_check.py):
     //   ?layers=PREFIX  textures PREFIX0.png, PREFIX1.png, PREFIX2.png (default patrick_star-)
+    //   ?png=FILE       image of the PNG panel (default patrick_star_512.png)
+    //   ?svg=FILE       image of the SVG panel (default patrick_star.svg)
+    //   ?view=S,X,Y     initial zoom S and pan X,Y in CSS pixels of a panel
+    //                   (in capture mode: pixels of the frame), default 1,0,0
     //   ?holes          start with the magenta holes shown
     //   ?capture        draw one frame of SIZE x SIZE pixels once the textures are
     //   &size=SIZE      loaded (default 512), and write it as a PNG data URL in
@@ -179,6 +183,8 @@ void main() {
     g.layerPrefix = g.params.get('layers') || 'patrick_star-';
     g.capture = g.params.has('capture');
     g.captureSize = parseInt(g.params.get('size') || '512', 10);
+    g.view = (g.params.get('view') || '1,0,0').split(',').map(Number);
+    g.panelSize = g.captureSize;
     // ?holes: paint in magenta the pixels that no layer covers (as the checkbox).
     g.holesParam = g.params.has('holes');
 
@@ -275,7 +281,8 @@ function makePlane(ctx)
             // used later.
             [ "vPosition", "vTexCoord"],
             // The clear color and depth values
-            [ 0, 0, 0.5, 1 ], 10);
+            // White, like the background of the panels (seen when zoomed out).
+            [ 1, 1, 1, 1 ], 10);
 
         // Set some uniform variables for the shaders
         //gl.uniform3f(gl.getUniformLocation(program, "lightDir"), 0, 0, 1);
@@ -292,7 +299,6 @@ function makePlane(ctx)
         // normals, texture coords, and indices.
         //g.box = makeBox(gl);
 		g.box = makePlane(gl);
-		g.scale = 1;
 
         // Load an image to use. Returns a WebGLTexture object
         //spiritTexture = loadImageTexture(gl, "resources/spirit.jpg");
@@ -342,18 +348,12 @@ function makePlane(ctx)
                 gl.viewport(0, 0, canvas.width, canvas.height);
             }
             g.orthoMatrix = new J3DIMatrix4();
-            g.orthoMatrix.ortho(-g.scale, g.scale, -g.scale, g.scale, -1, 1);
+            g.orthoMatrix.ortho(-1, 1, -1, 1, -1, 1);
             return;
         }
-        var column = canvas.parentNode;
-        var size = Math.max(1, Math.min(column.clientWidth, window.innerHeight - 110));
+        var size = layoutPanels();
         var ratio = window.devicePixelRatio || 1;
         var pixels = Math.round(size * ratio);
-        if (canvas.style.width != size + 'px')
-        {
-            canvas.style.width = size + 'px';
-            canvas.style.height = size + 'px';
-        }
         if (canvas.width != pixels || canvas.height != pixels)
         {
             canvas.width = pixels;
@@ -363,7 +363,33 @@ function makePlane(ctx)
 
         // The quad spans [-1, 1] on both axes of a square viewport: one to one.
         g.orthoMatrix = new J3DIMatrix4();
-        g.orthoMatrix.ortho(-g.scale, g.scale, -g.scale, g.scale, -1, 1);
+        g.orthoMatrix.ortho(-1, 1, -1, 1, -1, 1);
+    }
+
+    // The three panels (WebGL, PNG, SVG) are squares of the same size: the
+    // largest square that fits in a column and in the window. The PNG is
+    // 512x512; the SVG is 309x416 and is stretched to the square (object-fit:
+    // fill), as the PNG and the layers were produced from it. Returns the size
+    // in CSS pixels.
+    function layoutPanels()
+    {
+        var canvas = document.getElementById('example');
+        // 4: the 2 px border of the panel frames (.view). The table has a fixed layout, so
+        // the columns keep their 33% whatever the size of their content.
+        var size = Math.max(1, Math.floor(Math.min(canvas.closest('td').clientWidth - 4,
+                                                   window.innerHeight - 110)));
+        var px = size + 'px';
+        g.panelSize = size;
+        var panels = [canvas].concat(Array.prototype.slice.call(document.querySelectorAll('.view, .panzoom, img.ref')));
+        for (var i = 0; i < panels.length; ++i)
+        {
+            if (panels[i].style.width != px)
+            {
+                panels[i].style.width = px;
+                panels[i].style.height = px;
+            }
+        }
+        return size;
     }
 
     function drawPicture(gl)
@@ -374,8 +400,16 @@ function makePlane(ctx)
         // Clear the canvas
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-        // Make a model/view matrix.
+        // Make a model/view matrix: the zoom and pan of the image panels.
+        // Panzoom gives matrix(S, 0, 0, S, X, Y) around the centre of a panel,
+        // in CSS pixels (y down): in clip space, x' = S x + 2X/size and
+        // y' = S y - 2Y/size. The ortho of J3DI negates x (m11 < 0), so the
+        // x translation is applied with the sign of m11 in model space.
+        var view = currentView();
+        var signX = g.orthoMatrix.$matrix.m11 < 0 ? -1 : 1;
         g.mvMatrix.makeIdentity();
+        g.mvMatrix.translate(signX * 2 * view[1] / g.panelSize, -2 * view[2] / g.panelSize, 0);
+        g.mvMatrix.scale(view[0], view[0], 1);
         //g.mvMatrix.rotate(20, 1,0,0);
         //g.mvMatrix.rotate(currentAngle, 0,1,0);
 
@@ -418,6 +452,15 @@ function makePlane(ctx)
         //c = WebGLDebugUtils.makeLostContextSimulatingCanvas(c);
         // tell the simulator when to lose context.
         //c.loseContextInNCalls(1);
+
+        // Size the images even if WebGL is not available.
+        if (!g.capture) {
+            var refs = document.querySelectorAll('img.ref');
+            if (g.params.get('png')) refs[0].src = g.params.get('png');
+            if (g.params.get('svg')) refs[1].src = g.params.get('svg');
+            layoutPanels();
+            window.addEventListener('resize', layoutPanels, false);
+        }
 
         c.addEventListener('webglcontextlost', handleContextLost, false);
         c.addEventListener('webglcontextrestored', handleContextRestored, false);
@@ -473,25 +516,94 @@ function makePlane(ctx)
         out.textContent = document.getElementById('example').toDataURL('image/png');
     }
 
-	function localZoomIn()
-	{
-		g.scale *= 0.9;
-	}
-	
-	function localZoomOut()
-	{
-		g.scale *= 1.1;
-	}
-	
-	function localZoomReset()
-	{
-		g.scale = 1.0;
-	}
+    // Zoom and pan: one panzoom instance (g.$panzoom, on the PNG panel) moves
+    // both images ($set); the WebGL panel reads its matrix at every frame
+    // (currentView) and renders the zoomed CDF itself, sharp at any scale.
+    // The wheel and the drag work on the three panels.
+    g.minScale = 0.5;
+    g.maxScale = 32;
+
+    function currentView()
+    {
+        if (g.capture || !g.$panzoom)
+            return g.view;
+        var m = g.$panzoom.panzoom('getMatrix');
+        return [+m[0], +m[4], +m[5]];
+    }
+
+    // Multiplies the zoom by factor around the point (clientX, clientY) of the
+    // panel view (any of the three), or around the centre without a point.
+    function zoomBy(factor, view, clientX, clientY)
+    {
+        var scale = Math.min(g.maxScale, Math.max(g.minScale, currentView()[0] * factor));
+        var opts = { animate: false };
+        if (view)
+        {
+            // Panzoom takes the focal point on its own panel: move it there.
+            var from = view.getBoundingClientRect();
+            var to = g.$panzoom.parent()[0].getBoundingClientRect();
+            opts.focal = { clientX: clientX - from.left + to.left, clientY: clientY - from.top + to.top };
+        }
+        g.$panzoom.panzoom('zoom', scale, opts);
+    }
+
+    function setupZoom($section)
+    {
+        var $images = $section.find('.panzoom');
+        g.$panzoom = $images.first().panzoom({
+            $set: $images,
+            transition: false,
+            minScale: g.minScale,
+            maxScale: g.maxScale,
+            $zoomRange: $section.find('.zoom-range'),
+            $reset: $section.find('.reset')
+        });
+        g.$panzoom.panzoom('setMatrix', [g.view[0], 0, 0, g.view[0], g.view[1], g.view[2]]);
+        $section.find('.zoom-in').on('click', function() { zoomBy(1.25); });
+        $section.find('.zoom-out').on('click', function() { zoomBy(1 / 1.25); });
+
+        $section.find('.view').each(function() {
+            var view = this;
+            view.addEventListener('wheel', function(e) {
+                e.preventDefault();
+                zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, view, e.clientX, e.clientY);
+            }, { passive: false });
+            // The PNG panel is dragged by panzoom itself.
+            if ($(view).find('.panzoom')[0] == g.$panzoom[0])
+                return;
+            view.addEventListener('mousedown', function(e) {
+                if (e.button != 0)
+                    return;
+                e.preventDefault();
+                var start = currentView(), x0 = e.clientX, y0 = e.clientY;
+                function move(ev) {
+                    g.$panzoom.panzoom('pan', start[1] + ev.clientX - x0, start[2] + ev.clientY - y0);
+                }
+                function up() {
+                    window.removeEventListener('mousemove', move);
+                    window.removeEventListener('mouseup', up);
+                }
+                window.addEventListener('mousemove', move);
+                window.addEventListener('mouseup', up);
+            });
+        });
+    }
 	
 </script>
 <style type="text/css">
-    canvas {
+    /* Untransformed frame of a panel: the zoomed image is clipped to it. */
+    .view {
         border: 2px solid black;
+        background: white;
+        margin: 0 auto;
+        overflow: hidden;
+        cursor: move;
+    }
+    /* One line per caption, so that the three panels start at the same height. */
+    td > div:first-child {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 </style>
 </head>
@@ -507,16 +619,16 @@ function makePlane(ctx)
 <section>
 <!--<div class="parent">
 -->
-<table width="100%">
+<table width="100%" style="table-layout: fixed">
 <tr><td width="33%" valign="top">
 <div>3 texture of 256x256x32bits: 768ko Video RAM</div>
 	<!--<canvas width="100%" height="100%" />-->
 <!-- <div height="100%" width="100%" />
- --><canvas id="example"> <!--class="parent" -->
+ --><div class="view"><canvas id="example"> <!--class="parent" -->
 <!-- <canvas style="width: inherit; height: inherit">
  --><!--   <img src="patrick_star.svg" width="100%" height="100%"/>
  -->    if you're seeing this your web browser doesn't support the &lt;canvas&gt;&gt; element. ouch!
-</canvas>
+</canvas></div>
 <!-- 	<canvas style="width:100%; height:512px" />
  -->
 <!-- <img src="patrick_star-0.png" width="100%" height="100%"/>
@@ -530,32 +642,26 @@ object-fit: fill
  <!-- style="display: inline" id="png_ref"-->
 <td width="33%" valign="top">
 <div>Single texture of 512x512x24 bits: 768ko Video RAM</div>
-<div class="panzoom">
-  <img src="patrick_star_512.png" style="width: 100%; height: auto; display: block;"/>
-</div></td>
+<div class="view"><div class="panzoom">
+  <img class="ref" src="patrick_star_512.png" style="display: block; object-fit: fill;"/>
+</div></div></td>
 <td width="33%" valign="top">
 <div>SVG</div>
-<div class="panzoom" >
-  <img src="patrick_star.svg" style="width: 100%; height: auto; display: block;"/>
-</div></td>
+<div class="view"><div class="panzoom">
+  <img class="ref" src="patrick_star.svg" style="display: block; object-fit: fill;"/>
+</div></div></td>
 </tr>
 
       <div class="buttons">
-        <button class="zoom-in" onclick="localZoomIn()">Zoom In</button>
-        <button class="zoom-out" onclick="localZoomOut()">Zoom Out</button>
+        <button class="zoom-in">Zoom In</button>
+        <button class="zoom-out">Zoom Out</button>
         <input type="range" class="zoom-range">
-        <button class="reset"  onclick="localZoomReset()">Reset</button>
+        <button class="reset">Reset</button>
         <label><input type="checkbox" onchange="g.showHoles = this.checked">Pixels without layer in magenta</label>
       </div>
       <script>
         (function() {
-          var $section = $('section').first();
-          $section.find('.panzoom').panzoom({
-            $zoomIn: $section.find(".zoom-in"),
-            $zoomOut: $section.find(".zoom-out"),
-            $zoomRange: $section.find(".zoom-range"),
-            $reset: $section.find(".reset")
-          });
+          setupZoom($('section').first());
         })();
       </script>
 

@@ -9,8 +9,8 @@ shader of docs/WebGL_Quad.html in headless Chrome, and compare.
 The first image is the reference (SVG rasterized by Chrome, or PNG). The
 WebGL frame is compared to it, and to every other image given (another
 rendering of the same subject, e.g. the SVG of a PNG reference). Transparent
-pixels are composited over black, as the encoder treats alpha as a coverage of
-a black background.
+pixels are a coverage of --background (white by default): the encoder gets
+it, and the references are composited over it.
 
 Writes in --out (default build/render_check/<name>): reference.png, webgl.png,
 holes.png, diff_*.png, layer-N.png, report.txt and report.html (side by side,
@@ -66,9 +66,17 @@ def chrome(chrome_path, profile, args):
 
 
 def rasterize_svg(chrome_path, profile, svg, size, dest):
+    # Stretched to the square like the SVG panel of the demo page (img with
+    # object-fit: fill): an SVG that is not square, or has no viewBox, is not
+    # drawn at its own size in the corner of the window.
+    page = dest + '.html'
+    with open(page, 'w') as f:
+        f.write('<!DOCTYPE html><html><body style="margin: 0; background: transparent">'
+                '<img src="%s" style="display: block; width: %dpx; height: %dpx; object-fit: fill">'
+                '</body></html>' % (html.escape('file://' + os.path.abspath(svg)), size, size))
     chrome(chrome_path, profile, ['--window-size=%d,%d' % (size, size),
                                   '--default-background-color=00000000',
-                                  '--screenshot=' + dest, 'file://' + os.path.abspath(svg)])
+                                  '--screenshot=' + dest, 'file://' + page])
     if not os.path.exists(dest):
         raise SetupError('Chrome did not rasterize ' + svg)
     return Image.open(dest).convert('RGBA')
@@ -87,12 +95,13 @@ def load_image(chrome_path, profile, path, size, work):
     return im
 
 
-def over_black(im):
+def over(im, background):
     a = np.asarray(im.convert('RGBA')).astype(np.float64) / 255.0
-    return a[..., :3] * a[..., 3:4]
+    bg = np.array(background, dtype=np.float64) / 255.0
+    return a[..., :3] * a[..., 3:4] + bg * (1.0 - a[..., 3:4])
 
 
-def encode(tester, image, factor, layers, out):
+def encode(tester, image, factor, layers, background, out):
     if not os.path.exists(tester):
         raise SetupError('build/CDFTester not found: cmake -S . -B build && cmake --build build')
     image.save(os.path.join(out, 'input.tga'))  # Pillow writes top to bottom, BGRA
@@ -100,7 +109,8 @@ def encode(tester, image, factor, layers, out):
         stale = os.path.join(out, 'out-%d.tga' % i)
         if os.path.exists(stale):
             os.remove(stale)
-    proc = subprocess.run([tester, 'input.tga', '--factor', str(factor), '--layers', str(layers)],
+    proc = subprocess.run([tester, 'input.tga', '--factor', str(factor), '--layers', str(layers),
+                           '--background', ','.join(map(str, background))],
                           cwd=out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if proc.returncode != 0:
         raise SetupError('CDFTester failed (%d):\n%s' % (proc.returncode, proc.stdout.decode()))
@@ -219,6 +229,9 @@ def main():
     p.add_argument('--size', type=int, default=512, help='size of the reference and of the WebGL frame (default 512)')
     p.add_argument('--textures', help='prefix of existing layers PREFIX0..2.png, inside the repository: skip the encoding')
     p.add_argument('--out', help='output folder (default build/render_check/<name>)')
+    p.add_argument('--background', default='255,255,255',
+                   help='R,G,B colour the transparent pixels are a coverage of, for the encoder and the '
+                        'comparisons (default 255,255,255; give the colour the --textures were encoded with)')
     p.add_argument('--min-db', type=float, help='fail when WebGL vs reference is below this PSNR')
     p.add_argument('--chrome', help='Chrome or Chromium executable')
     p.add_argument('--tester', default=os.path.join(ROOT, 'build', 'CDFTester'),
@@ -226,6 +239,12 @@ def main():
     args = p.parse_args()
 
     layers = 3  # the demo shader samples three layers
+    try:
+        background = [int(v) for v in args.background.split(',')]
+        assert len(background) == 3 and all(0 <= v <= 255 for v in background)
+    except (ValueError, AssertionError):
+        print('--background must be R,G,B with values 0 to 255', file=sys.stderr)
+        return 2
     name = os.path.splitext(os.path.basename(args.images[0]))[0]
     out = os.path.abspath(args.out or os.path.join(ROOT, 'build', 'render_check', name))
     if os.path.relpath(out, ROOT).startswith('..'):
@@ -250,7 +269,7 @@ def main():
             else:
                 if args.size % args.factor:
                     raise SetupError('--size must be a multiple of --factor')
-                prefix = encode(os.path.abspath(args.tester), images[0], args.factor, layers, out)
+                prefix = encode(os.path.abspath(args.tester), images[0], args.factor, layers, background, out)
             rel = os.path.relpath(prefix, ROOT).replace(os.sep, '/')
 
             server = serve(ROOT)
@@ -274,13 +293,13 @@ def main():
     lines = ['source       %s' % args.images[0],
              'textures     %s0..%d.png%s' % (rel, layers - 1,
                                              '' if args.textures else ' (factor %d)' % args.factor),
-             'frame        %dx%d, SwiftShader' % (args.size, args.size),
+             'frame        %dx%d, SwiftShader, background %s' % (args.size, args.size, args.background),
              'holes        %d pixels without layer' % hole_pixels, '']
     panels = [('reference: ' + os.path.basename(args.images[0]), 'reference.png'),
               ('WebGL', 'webgl.png'), ('WebGL, holes in magenta', 'holes.png')]
     failed = []
     for i, (path, im) in enumerate(zip(args.images, images)):
-        ref = over_black(im)
+        ref = over(im, background)
         r = compare(webgl, ref)
         tag = 'vs %s' % os.path.basename(path)
         diff_name = 'diff_%d_%s.png' % (i, os.path.splitext(os.path.basename(path))[0])
@@ -288,7 +307,7 @@ def main():
         if i > 0:
             im.save(os.path.join(out, 'compare_%d.png' % i))
             panels.insert(1 + i, (os.path.basename(path), 'compare_%d.png' % i))
-            ref0 = over_black(images[0])
+            ref0 = over(images[0], background)
             lines.append('%-30s %6.2f dB' % ('%s vs %s' % (os.path.basename(path), os.path.basename(args.images[0])),
                                             psnr(ref, ref0)))
         panels.append(('|WebGL - %s| x4' % os.path.basename(path), diff_name))

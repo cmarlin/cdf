@@ -419,12 +419,40 @@ du 13 décembre 2026, qu'il détecte (17,6 dB droit contre 33,1 dB en miroir x).
 L'image de test est `docs/sprout.svg`, un personnage original, asymétrique pour
 que les miroirs se voient, qui réunit aplats, contours épais, traits de 1 px,
 points plus fins qu'un texel, angles vifs et deux dégradés. `ctest` lance le banc
-(`cdf_render_check`, seuil 30 dB) quand Python 3 et Chrome ou Chromium sont
+(`cdf_render_check`, seuil 28 dB) quand Python 3 et Chrome ou Chromium sont
 présents.
 
-Le canvas est le plus grand carré qui tient dans sa colonne (et dans la fenêtre),
-centré, et sa taille en pixels correspond à sa taille affichée multipliée par le
-rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
+Le fond est blanc dans les trois panneaux. Les pixels transparents de la
+référence sont une couverture de la couleur de fond de l'encodeur
+(`EncodeConfiguration::m_backgroundColour`, noir par défaut), que `CDFTester`
+expose par `--background R,G,B`. Le banc encode et compare sur blanc par défaut
+(`--background`, à donner aussi avec `--textures` pour des couches encodées sur
+une autre couleur). Sur blanc, `sprout` donne 30,8 dB contre 33,1 dB sur noir :
+ses contours sombres, et donc leurs erreurs d'antialiasing, ressortent davantage.
+La page pose un fond blanc derrière les images et efface le canvas en blanc ; les
+couches `patrick_star-N.png` doivent être encodées sur blanc pour s'y accorder.
+
+Les trois panneaux (WebGL, PNG, SVG) sont des carrés de même taille, calculée une
+fois par `layoutPanels()` : le plus grand carré qui tient dans une colonne (table
+en `table-layout: fixed`, bordure de 2 px déduite) et dans la fenêtre. La taille
+en pixels du canvas est sa taille affichée multipliée par le rapport de pixels de
+l'appareil : la texture carrée n'est jamais étirée. Le SVG fait 309×416 ; il est
+étiré au carré (`object-fit: fill`), comme le PNG de référence et les couches qui
+en sont tirées, pour que le personnage ait la même taille et le même ratio dans
+les trois panneaux. Les paramètres `?png=` et `?svg=` remplacent les images de
+ces deux panneaux (vérification de la mise en page sur une autre image).
+
+Le zoom est commun aux trois panneaux. Une seule instance de jquery.panzoom
+(posée sur le panneau PNG, option `$set`) déplace et zoome les deux images ; le
+panneau WebGL lit sa matrice `matrix(S, 0, 0, S, X, Y)` à chaque image
+(`currentView()`) et l'applique dans la matrice modèle-vue : `x' = S x + 2X/taille`,
+`y' = S y - 2Y/taille`, avec le signe de `m11` de l'ortho pour x. Le CDF est
+donc rendu net à toutes les échelles, au lieu d'être agrandi par le CSS. Boutons
+(×1,25 autour du centre), curseur, molette (autour du pointeur) et glisser
+marchent sur les trois panneaux ; chaque panneau découpe l'image zoomée dans son
+cadre (`.view`). `?view=S,X,Y` donne le zoom de départ, aussi en mode capture
+(vérifié contre la référence transformée comme en CSS : 28,7 dB à ×4, moins de
+8,1 dB en miroir).
 
 ---
 

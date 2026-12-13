@@ -13,6 +13,7 @@
 
 unsigned SHRINK_FACTOR = 4;
 unsigned LAYER_COUNT = 3;
+unsigned BACKGROUND[3] = { 0, 0, 0 };   // colour the input alpha is a coverage of
 
 class CDFTester	
 {
@@ -48,23 +49,32 @@ protected:
 int main(int argc, char* argv[])
 {
 	// Exit codes: 0 success, 1 usage, 2 unreadable or unsupported input, 3 encoding failed.
-	// Options: --factor f (shrink factor, default 4), --layers N (default 3).
+	// Options: --factor f (shrink factor, default 4), --layers N (default 3),
+	// --background R,G,B (colour the input alpha is a coverage of, default 0,0,0).
 	const char* image = NULL;
+	bool badOption = false;
 	for(int i = 1; i < argc; ++i)
 	{
 		if(strcmp(argv[i], "--factor") == 0 && i + 1 < argc)
 			SHRINK_FACTOR = (unsigned)atoi(argv[++i]);
 		else if(strcmp(argv[i], "--layers") == 0 && i + 1 < argc)
 			LAYER_COUNT = (unsigned)atoi(argv[++i]);
+		else if(strcmp(argv[i], "--background") == 0 && i + 1 < argc)
+		{
+			if(sscanf(argv[++i], "%u,%u,%u", &BACKGROUND[0], &BACKGROUND[1], &BACKGROUND[2]) != 3
+				|| BACKGROUND[0] > 255 || BACKGROUND[1] > 255 || BACKGROUND[2] > 255)
+				badOption = true;
+		}
 		else if(image == NULL)
 			image = argv[i];
 		else
 			image = NULL;
 	}
-	if(image == NULL || SHRINK_FACTOR == 0 || LAYER_COUNT == 0 || LAYER_COUNT > CDF_MAX_LAYERS)
+	if(image == NULL || badOption || SHRINK_FACTOR == 0 || LAYER_COUNT == 0 || LAYER_COUNT > CDF_MAX_LAYERS)
 	{
-		printf("usage: CDFTester <image.tga> [--factor f] [--layers N]\n"
-		       "  24 or 32 bit TGA in, writes out-<layer>.tga (f: shrink factor, 1 to %u layers)\n", CDF_MAX_LAYERS);
+		printf("usage: CDFTester <image.tga> [--factor f] [--layers N] [--background R,G,B]\n"
+		       "  24 or 32 bit TGA in, writes out-<layer>.tga (f: shrink factor, 1 to %u layers,\n"
+		       "  the input alpha is a coverage of the background colour, default 0,0,0)\n", CDF_MAX_LAYERS);
 		return 1;
 	}
 
@@ -121,6 +131,8 @@ int main(int argc, char* argv[])
 	EncodeResult result;
 	EncodeConfiguration config;
 	config.m_layer = LAYER_COUNT;
+	for(unsigned c = 0; c < 3; ++c)
+		config.m_backgroundColour[c] = (uint8_t)BACKGROUND[c];
 
 	CDFTester tester;
 	EncodeCDF(result, config, outputData, inputData,

@@ -25,11 +25,14 @@ Render bench (encodes, renders the demo shader in headless Chrome, compares):
   tools/render_check.py REF.png OTHER.svg --factor 2    # other renderings to compare
   tools/render_check.py REF.png --textures docs/NAME-   # existing layers, no encoding
   then open build/render_check/<name>/report.html (side by side, synchronized zoom)
+  (white background by default; --background R,G,B, e.g. 0,0,0 for layers encoded on black)
+Demo layers on white: tools/render_check.py docs/patrick_star_512.png docs/patrick_star.svg
+  then copy build/render_check/patrick_star_512/layer-N.png to docs/patrick_star-N.png
 
 Build
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
   cmake --build build
-  ./build/CDFTester image.tga      # 32-bit TGA in, out-0.tga..out-2.tga (3 layers, /4; --factor f --layers N)
+  ./build/CDFTester image.tga      # 32-bit TGA in, out-0.tga..out-2.tga (3 layers, /4; --factor f --layers N --background R,G,B)
   (Visual Studio: open CDF.sln)
   ctest --test-dir build          # measurement bench, non regression on the corpus
 
