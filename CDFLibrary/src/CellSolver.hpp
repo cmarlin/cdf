@@ -1,6 +1,7 @@
 #ifndef CELL_SOLVER_HPP
 #define CELL_SOLVER_HPP
 
+#include <stddef.h>
 #include <stdint.h>
 #include <vector>
 

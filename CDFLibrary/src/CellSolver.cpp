@@ -702,9 +702,9 @@ void Search::undo(size_t _ownerMark, size_t _stateMark, size_t _grownMark)
 		}
 		if(_index >= cells.size())
 			return true;
-		if(_index > deepest)
+		if(_index >= deepest)
 		{
-			deepest = _index;
+			deepest = _index + 1;
 			area = cells;
 		}
 		const unsigned cell = cells[_index];

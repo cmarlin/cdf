@@ -16,6 +16,7 @@ add_library(CDFLibrary STATIC
 	CDFLibrary/src/SplitColorToLayer.cpp
 	CDFLibrary/src/Verify.cpp
 	CDFLibrary/src/CellSolver.cpp
+	CDFLibrary/src/Correction.cpp
 )
 target_include_directories(CDFLibrary PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/CDFLibrary)
 
@@ -69,4 +70,7 @@ if(BUILD_TESTING)
 		${CMAKE_CURRENT_SOURCE_DIR}/CDFLibrary/src ${CMAKE_CURRENT_SOURCE_DIR}/CDFTester)
 	add_test(NAME cdf_verify_patrick COMMAND cdf_verify ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/patrick_star_512.tga --d 5.66 --map patrick_violations.tga)
 	set_tests_properties(cdf_verify_patrick PROPERTIES PASS_REGULAR_EXPRESSION "contract violated")
+	# ROADMAP G6: correction of the zones, one round on the same image.
+	add_test(NAME cdf_correct_patrick COMMAND cdf_verify ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/patrick_star_512.tga --d 5.66 --correct patrick_corrected.tga --max-rounds 1 --max-events 3)
+	set_tests_properties(cdf_correct_patrick PROPERTIES PASS_REGULAR_EXPRESSION "correction:")
 endif()

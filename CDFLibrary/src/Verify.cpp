@@ -112,9 +112,10 @@ namespace
 		return ex * ex + ey * ey;
 	}
 
-	// Rule R2: number of distinct zones in the window of every texel.
-	void countZonesPerWindow(std::vector<uint8_t>& _count, const std::vector<unsigned>& _zoneOf,
-	                         unsigned _width, unsigned _height, unsigned _factor, unsigned _zoneCount)
+	// Rule R2: number of distinct zones in the window of every texel
+	// (exposed as countZonesPerWindow below the namespace).
+	void countZonesPerWindowImpl(std::vector<uint8_t>& _count, const std::vector<unsigned>& _zoneOf,
+	                                    unsigned _width, unsigned _height, unsigned _factor, unsigned _zoneCount)
 	{
 		const unsigned texW = _width / _factor, texH = _height / _factor;
 		_count.assign((size_t)texW * texH, 0);
@@ -175,6 +176,12 @@ namespace
 
 // Rule R1 on a zone map. The border of the image is not a boundary: the zones
 // continue outside (a ring of ceil(radius) + 1 virtual pixels).
+void countZonesPerWindow(std::vector<uint8_t>& _count, const std::vector<unsigned>& _zoneOf,
+                         unsigned _width, unsigned _height, unsigned _factor, unsigned _zoneCount)
+{
+	countZonesPerWindowImpl(_count, _zoneOf, _width, _height, _factor, _zoneCount);
+}
+
 unsigned markThinPixels(std::vector<uint8_t>& _thin, const std::vector<unsigned>& _zoneOf,
                         unsigned _width, unsigned _height, double _radius)
 {
@@ -372,7 +379,7 @@ bool verifyContract(VerifyReport& _report, const uint8_t* _rgba, unsigned _width
 	}
 
 	// R2
-	countZonesPerWindow(_report.zonesInWindow, owned, _width, _height, _settings.factor, _report.zoneCount);
+	countZonesPerWindowImpl(_report.zonesInWindow, owned, _width, _height, _settings.factor, _report.zoneCount);
 	unsigned maxZones = 0;
 	for(size_t i = 0; i < _report.zonesInWindow.size(); ++i)
 		maxZones = std::max(maxZones, (unsigned)_report.zonesInWindow[i]);
@@ -415,7 +422,7 @@ bool verifyContract(VerifyReport& _report, const uint8_t* _rgba, unsigned _width
 		if(_width % f || _height % f)
 			continue;
 		std::vector<uint8_t> count;
-		countZonesPerWindow(count, owned, _width, _height, f, _report.zoneCount);
+		countZonesPerWindowImpl(count, owned, _width, _height, f, _report.zoneCount);
 		FactorSufficiency item;
 		item.factor = f;
 		for(size_t i = 0; i < count.size(); ++i)

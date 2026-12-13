@@ -368,6 +368,7 @@ changement n'a pas de fenêtre de marge (mesuré au §11).
 | Bande d'antialiasing | B6 (`fwidth`) | Bande du shader actuel : ± (β + ½) pixels |
 | Solution initiale | B5 (affectation aux couches) | Glouton `extractLayers` actuel, projeté sur les cellules |
 | Écriture des couches | B3 | Non écrite : le solveur s'arrête à la table des propriétaires |
+| Correction (G6) | Zones B1/B2, palette de B1 | Livrée sur la segmentation de remplacement ; à relancer sur les zones B1/B2 (§12) |
 
 Les définitions du modèle ne changent pas avec la phase 1 : elles portent sur
 des ensembles de pixels (`S(C)`), des distances (`D_Z`, `β`) et une affectation.
@@ -574,6 +575,8 @@ Lecture :
 | G3 Vérificateur | Livré : `CDFLibrary/src/Verify.cpp`, `tools/cdf_verify.cpp`, tests dans `tests/unit_tests.cpp` et `ctest` (`cdf_verify_patrick`), rapport du corpus au §9. Segmentation des zones : placeholder (§9) |
 | G4 Solveur | Livré : `CDFLibrary/src/CellSolver.{hpp,cpp}`, tests sur cas construits dans `tests/unit_tests.cpp` (bandes, croix, jonction en Y, roues), modèle et mesures au §8. Recherche exhaustive par composante, noyau irréductible et aire de conflit. Écriture des textures non faite (B3). Projection initiale : glouton actuel (B5 à venir) |
 | G5 Mesures | Livré : §11. `N_min = K_min` sur les cas pièges de base, mais `N_min = K_min + 1` sur le contre-exemple de la ROADMAP (roue à nombre impair de secteurs) : la marge `K = N − 1` est justifiée ; (b) à 0,5 px plus stricte que R1 sur les coins arrondis ; contrat publié inchangé (`K = N − 1`, `d = f√2`) |
+| G6 Correction | Livrée : `CDFLibrary/src/Correction.{hpp,cpp}`, option `--correct` de `cdf_verify`, tests `testCorrectionThinLine` et `testCorrectionSolverAndDensity`. Mesurée seulement sur la segmentation de remplacement (§12) : sans objet tant que les zones B1/B2 ne sont pas là |
+| G7 Écriture | Non faite : dépend de B3 (pente exacte) |
 
 ---
 
@@ -691,3 +694,140 @@ B3 (pente exacte du champ, donc largeur de bande) et sera refait avec les
 zones B1/B2 : avec la segmentation de remplacement, `patrick_star_512.tga` a
 `K_min = 53` et 13 556 zones, ce qui ne mesure que le placeholder.
 
+
+---
+
+## 12. Correction des zones (G6)
+
+### 12.1. Principe
+
+Le contrat ne dit pas « refuser une image », il dit *ne jamais être silencieux* :
+une image qui ne respecte pas le contrat doit être **corrigée** de façon
+explicite, et la correction doit être **rapportée**. La correction agit sur la
+carte des zones (un identifiant de zone par pixel) avant l'encodage ; elle ne
+touche pas à la couleur des pixels. Chaque modification est un événement
+`CorrectionEvent` (rognage, épaississement ou fusion, règle qui l'a provoquée,
+zones concernées, nombre de pixels, boîte englobante) et l'outil imprime le
+rapport.
+
+| Violation | Correction |
+|---|---|
+| R1 : une zone a des pixels trop fins pour `d`, mais le reste de la zone survit à l'ouverture | **Rogner** (`Trim`) : ses pixels trop fins sont donnés aux zones adjacentes. C'est l'ouverture morphologique elle-même, l'opération de référence de R1 : un angle vif devient un coin arrondi de rayon `d/2`, un bras plus fin que `d` disparaît |
+| R1 : la zone entière est trop fine (trait, point) : l'ouverture la vide | **Épaissir** (dilater ses pixels de `d/2`) ou, selon la politique, **la supprimer** (fusion dans le voisin de couleur la plus proche) |
+| R2 : plus de `K` zones dans une fenêtre de texel | **Fusionner** dans la fenêtre la zone la moins importante |
+| Noyau de conflit insoluble dans la couche (solveur, §8) | **Fusionner** dans l'aire de conflit la zone la moins importante |
+
+Pourquoi rogner et non épaisser une zone qui survit à l'ouverture : une
+dilation ne peut pas arrondir un coin, elle ne fait que l'agrandir ; le pixel
+de pointe reste trop fin, et si l'on répète l'épaississement la zone grossit
+jusqu'à manger toute la bande (mesuré : 9 tours, 18 épaississements, une zone
+finissant par disparaître sur un carré de 10 × 10 muni d'un bras). L'ouverture,
+elle, est idempotente : rognée une fois, la zone respecte R1 (au ε de tolérance
+près ; un second rognage est prévu, puis la zone est traitée comme un détail).
+
+Les fusions sont régies par la même règle : *importance* d'une zone = aire ×
+(1 + contraste moyen avec les voisins / 255). La couleur cible est le voisin de
+couleur moyenne la plus proche parmi les zones de la fenêtre (R2) ou de l'aire
+de conflit (solveur). La couleur moyenne d'une zone est fixée au départ et ne
+bouge pas quand la zone grossit ou maigrit.
+
+### 12.2. Boucle de correction
+
+`correctZones` répète jusqu'à stabilisation ou `maxRounds` (32 par défaut) :
+
+1. **R1** : les pixels plus fins que `d` sont marqués (ouverture discrète du §5
+   sur chaque zone, rayon `d/2`, mêmes opérations que le vérificateur). Pour
+   chaque zone marquée :
+   - si seuls certains pixels sont trop fins : **rognage**. Chaque pixel trop fin
+     est donné à la zone adjacente qui en tient le plus de voisins 4-connexes
+     (pour ne pas créer de pointe d'un pixel chez le destinataire), la plus
+     proche en luminance en cas d'égalité. Un pixel rendu trop fin *par* un
+     voisin plus fin que sa propre zone (les deux pixels de part et d'autre de
+     la racine d'un trait d'un pixel) attend que cette zone soit rognée : la
+     zone qui a le plus de pixels trop fins passe d'abord ;
+   - si la zone entière est trop fine (tout disparaît à l'ouverture) : c'est un
+     **détail**. En politique `auto`, il est épaissé si la zone est grande
+     (aire ≥ `deleteAreaThreshold`, 64 px : un objet ne doit pas disparaître
+     pour un bras trop fin) ou si c'est un détail allongé et contrasté (aire <
+     64, allongement ≥ 3, contraste ≥ 48 : un trait) ; sinon il est supprimé
+     (fusion dans le voisin de couleur la plus proche). En politique `thicken`
+     il est toujours épaissé, en politique `delete` toujours supprimé ;
+   - l'épaississement ajoute à la zone les pixels situés à `⌊d/2⌋ + 1` pixels
+     ou moins de ses pixels trop fins, puis rend **une fois** à leur zone
+     d'origine les pixels ajoutés qui seraient encore trop fins (l'ouverture de
+     la dilation). On n'itère pas : rendre un pixel réduit le champ de
+     distance des pixels derrière lui, et l'itération mangerait toute la bande.
+     Après deux épaississements consécutifs sans gain, la zone est supprimée.
+     Les dilations d'un tour sont calculées une par zone sur leur boîte
+     englobante, puis un seul marquage global rend les pixels encore trop fins.
+2. **R2** : pour chaque fenêtre en violation, on fusionne dans la fenêtre la
+   zone de plus faible importance ; on recompte.
+3. **Solveur** (si `correctSolverFailures`, par défaut) : projection initiale
+   `q % N` sur les cellules, puis pour chaque noyau insoluble, fusion de la
+   zone la moins importante de son aire de conflit. Le solveur est relancé
+   tant qu'il reste des composantes insolubles et que le nombre de zones
+   vivantes diminue.
+4. Les zones vidangées (aire nulle) sont retirées ; la couleur cible d'une
+   zone supprimée est son voisin de couleur la plus proche (ou la zone 0 si
+   elle n'a aucun voisin).
+
+Chaque tour est linéaire dans le nombre de pixels et de fenêtres plus le coût
+du solveur ; le nombre de tours est borné par `maxRounds` et par le nombre de
+zones (un tour sans rognage, ni fusion, ni épaississement est le dernier).
+
+### 12.3. Ce que la correction ne fait pas
+
+- **Elle ne déplace pas la jonction** de deux zones pour résoudre une
+  violation de (b) : l'alternative « déplacer la jonction », évoquée dans la
+  ROADMAP pour les coins, n'est pas implémentée ; un coin qui échoue à (b)
+  est signalé par le noyau du solveur et traité comme les autres conflits de
+  couche (fusion), ce qui est plus destructif que nécessaire. À reprendre avec
+  B3 (pente exacte) quand la largeur de bande sera connue.
+- **Pas de masque de priorité** : aucune zone n'est protégée ; l'importance
+  (aire × contraste) fait office de priorité implicite.
+- **Pas de réduction de palette** : les couleurs ne sont pas quantifiées, les
+  fusions se font entre couleurs existantes. La réduction de palette (étape 1
+  de la ROADMAP) est du ressort de B1.
+- **L'image corrigée n'est pas encodée** : `--correct` écrit une image TGA où
+  chaque pixel garde sa couleur, sauf ceux qui ont changé de zone alors que
+  leur zone d'origine existe encore (pixels ajoutés par un épaississement,
+  pixels rognés) : ils prennent la couleur moyenne d'origine de leur nouvelle
+  zone. L'encodage proprement dit (G7) dépend de B3.
+
+### 12.4. Résultats
+
+`tests/unit_tests.cpp` :
+
+- `testCorrectionThinLine` : trait d'un pixel de large, `d = 5,66` → épaissé
+  (R1 respecté, au moins un événement « thicken ») ; en politique `delete`, il
+  est fusionné dans la zone 0 (18 pixels) ; en politique `auto`, le trait (18
+  pixels, allongement 18, contraste 50) est épaissé et un carré de 3 × 3 de la
+  même couleur (9 pixels, allongement 1) est supprimé. Un carré de 10 × 10
+  muni d'un bras d'un pixel (survit à l'ouverture) est rogné en un tour :
+  quatre coins et bras donnés au fond, corps intact, R1 respecté, aucune
+  fusion, aucun épaississement.
+- `testCorrectionSolverAndDensity` : roue à 3 secteurs à `N = 3` (insoluble)
+  → 1 à 2 fusions, solveur résolu après correction ; croix sur un centre de
+  texel avec `K = 2` → R2 respecté, au moins 2 fusions, au plus 2 zones
+  vivantes ; composante limitée (`maxGrownCells = 256`) : l'aire de conflit
+  rapportée n'est pas vide.
+
+`cdf_verify tests/data/patrick_star_512.tga --d 5.66 --correct patrick_corrected.tga
+--max-rounds 32` : **2 tours, 13 410 fusions, 248 épaississements, 25
+rognages, 4 zones vivantes à la fin**, en une dizaine de secondes. Ce résultat
+est sans objet : avec la segmentation de remplacement, `patrick_star_512.tga`
+produit 13 556 micro-zones de pseudo-luminance, et une fusion qui respecte
+`K = 2` n'a d'autre issue que de tout absorber. La correction ne sera mesurée
+utilement qu'avec les zones B1/B2 ; son code et ses tests sont prêts.
+
+### 12.5. Utilisation
+
+```
+cdf_verify image.tga --factor 4 --layers 3 --d 5.66 --K 2 --correct out.tga
+                   [--thin-policy auto|thicken|delete] [--max-rounds N]
+                   [--max-events M]
+```
+
+Le rapport (nombre de tours, fusions, épaississements, rognages, R1/R2
+respectés, état du solveur, pixels fins restants, zones vivantes) est imprimé
+à la fin du rapport de vérification.

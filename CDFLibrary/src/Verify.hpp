@@ -96,6 +96,13 @@ struct VerifyReport
 	bool respected() const { return thinPixelCount == 0 && vanishingZoneCount == 0 && denseWindowCount == 0; }
 };
 
+// Rule R2 on a zone map (ids from 0): _count receives, per LR texel (i, j),
+// the number of distinct zones in its window of 2f x 2f pixels starting at
+// (f i - f/2, f j - f/2), clamped to the image (docs/guaranteed_mode.md, R2).
+// Linear in the number of pixels. Shared with the correction (G6).
+void countZonesPerWindow(std::vector<uint8_t>& _count, const std::vector<unsigned>& _zoneOf,
+                         unsigned _width, unsigned _height, unsigned _factor, unsigned _zoneCount);
+
 // Rule R1 on a zone map (ids from 0): _thin receives 1 on every pixel removed
 // by the discrete opening of radius _radius (docs/guaranteed_mode.md, R1).
 // Returns the number of thin pixels. Linear in the number of pixels.

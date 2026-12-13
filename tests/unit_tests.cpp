@@ -14,6 +14,7 @@
 #include "ExtractLayer.hpp"
 #include "DumpBuffer.hpp"
 #include "CellSolver.hpp"
+#include "Correction.hpp"
 #include "tga.h"
 #include "Verify.hpp"
 
@@ -870,6 +871,216 @@ static bool samePixel(const uint8_t* _a, const uint8_t* _b)
 		}
 	}
 
+	// ------------------------------------------------------------------
+	// Guaranteed mode: correction (G6)
+
+	// Colours a zone map: zone z gets the grey level _first + z * _step.
+	void colourZones(Image& _image, const std::vector<int>& _zones, unsigned _first = 40, unsigned _step = 50)
+	{
+		_image.init(24, 24);
+		for(unsigned p = 0; p < _zones.size(); ++p)
+		{
+			const unsigned char g = (unsigned char)(_first + _zones[p] * _step);
+			_image.set(p % 24, p / 24, g, g, g);
+		}
+	}
+
+	unsigned liveZones(const std::vector<int>& _zones, unsigned _zoneCount)
+	{
+		unsigned live = 0;
+		for(unsigned z = 0; z < _zoneCount; ++z)
+			for(size_t p = 0; p < _zones.size(); ++p)
+				if(_zones[p] == (int)z)
+				{
+					++live;
+					break;
+				}
+		return live;
+	}
+
+	// A one pixel line (zone 1, 18 pixels) across a background (zone 0): too
+	// thin for d = 4. Thickened, the line gets the width d and respects R1;
+	// deleted, it is merged into the background (its only neighbour) and
+	// the background covers everything. Both corrections are reported.
+	void testCorrectionThinLine()
+	{
+		std::vector<int> zones(24 * 24, 0);
+		for(unsigned x = 3; x < 21; ++x)
+			zones[11 * 24 + x] = 1;
+		Image image;
+		colourZones(image, zones);
+		CorrectionSettings settings;
+		settings.minZoneWidth = 4;
+		settings.maxZonesPerWindow = 0;
+		settings.thinPolicy = CorrectionSettings::Thicken;
+		CorrectionReport report;
+		std::vector<int> corrected = zones;
+		CHECK(correctZones(report, corrected, 24, 24, 2, &image.rgba[0], settings));
+		CHECK(report.r1Respected);
+		CHECK(report.solverSolved);
+		CHECK(report.thickenings >= 1);
+		CHECK(report.merges == 0);
+		CHECK(report.events.size() >= 1);
+		CHECK(report.events[0].type == CorrectionEvent::Thicken);
+		CHECK(report.events[0].reason == CorrectionEvent::RuleR1);
+		CHECK(report.events[0].zone == 1);
+		unsigned linePixels = 0;
+		for(size_t p = 0; p < corrected.size(); ++p)
+			linePixels += corrected[p] == 1;
+		CHECK(linePixels > 18);                         // widened
+		CHECK(liveZones(corrected, 2) == 2);            // still there
+		{
+			std::vector<unsigned> map(24 * 24);
+			for(size_t p = 0; p < corrected.size(); ++p)
+				map[p] = (unsigned)corrected[p];
+			std::vector<uint8_t> thin;
+			CHECK(markThinPixels(thin, map, 24, 24, 2) == 0);
+		}
+
+		settings.thinPolicy = CorrectionSettings::Delete;
+		corrected = zones;
+		CHECK(correctZones(report, corrected, 24, 24, 2, &image.rgba[0], settings));
+		CHECK(report.r1Respected);
+		CHECK(report.merges == 1);
+		CHECK(report.thickenings == 0);
+		CHECK(report.events.size() == 1);
+		CHECK(report.events[0].type == CorrectionEvent::Merge);
+		CHECK(report.events[0].zone == 1 && report.events[0].into == 0);
+		CHECK(report.events[0].pixels == 18);
+		CHECK(liveZones(corrected, 2) == 1);
+		for(size_t p = 0; p < corrected.size(); ++p)
+			CHECK(corrected[p] == 0);
+
+		// Automatic policy: a contrasted line is thickened (elongation 18,
+		// contrast 50 >= 48, 18 pixels >= 10), a small square of the same
+		// colour (9 pixels < 10, elongation 1) is deleted.
+		settings.thinPolicy = CorrectionSettings::Auto;
+		settings.deleteAreaThreshold = 10;
+		corrected = zones;
+		CHECK(correctZones(report, corrected, 24, 24, 2, &image.rgba[0], settings));
+		CHECK(report.thickenings >= 1 && report.merges == 0);
+		CHECK(report.r1Respected);
+		std::vector<int> square(24 * 24, 0);
+		for(unsigned y = 10; y < 13; ++y)
+			for(unsigned x = 10; x < 13; ++x)
+				square[y * 24 + x] = 1;
+		colourZones(image, square);
+		corrected = square;
+		CHECK(correctZones(report, corrected, 24, 24, 2, &image.rgba[0], settings));
+		CHECK(report.merges == 1 && report.thickenings == 0);
+		CHECK(report.r1Respected);
+
+		// A large zone with a thin arm and sharp corners: it survives the
+		// opening, so it is trimmed (the arm and the corner pixels are given to
+		// the background), neither thickened nor deleted. 10 x 10 square with
+		// a 1-pixel arm of 6 pixels.
+		std::vector<int> arm(24 * 24, 0);
+		for(unsigned y = 8; y < 18; ++y)
+			for(unsigned x = 8; x < 18; ++x)
+				arm[y * 24 + x] = 1;
+		for(unsigned x = 18; x < 24; ++x)
+			arm[12 * 24 + x] = 1;
+		colourZones(image, arm);
+		corrected = arm;
+		CHECK(correctZones(report, corrected, 24, 24, 2, &image.rgba[0], settings));
+		CHECK(report.trims >= 1 && report.thickenings == 0 && report.merges == 0);
+		CHECK(report.r1Respected);
+		CHECK(liveZones(corrected, 2) == 2);
+		// The body of the square is kept (its 8 x 8 interior at least), the arm
+		// is gone.
+		unsigned armPixels = 0;
+		for(size_t p = 0; p < corrected.size(); ++p)
+			armPixels += corrected[p] == 1;
+		CHECK(armPixels >= 64 && armPixels < 100 + 6);
+		unsigned body = 0;
+		for(unsigned y = 10; y < 16; ++y)
+			for(unsigned x = 10; x < 16; ++x)
+				body += corrected[y * 24 + x] == 1;
+		CHECK(body == 36);
+		CHECK(corrected[12 * 24 + 20] == 0);
+	}
+
+	// The odd wheel (three sectors around a hub, ROADMAP G5 counter-example)
+	// has no solution with N = 3 although R1 and R2 are not asked: the
+	// correction merges the least important zone of the conflict area and
+	// the solver then succeeds. The cross on a texel centre holds four
+	// zones in a window: with K = 2 the least important ones are merged
+	// until every window respects R2.
+	void testCorrectionSolverAndDensity()
+	{
+		Image image;
+		CorrectionSettings settings;
+		std::vector<int> zones = wheelZoneMap(3);
+		std::vector<int> corrected = zones;
+		image.init(64, 64);
+		for(unsigned p = 0; p < zones.size(); ++p)
+		{
+			const unsigned char g = (unsigned char)(40 + zones[p] * 40);
+			image.set(p % 64, p / 64, g, g, g);
+		}
+		// The ring of sectors spans about 300 cells: the growth limit of
+		// the solver must let the search prove the component unsolvable.
+		settings.solver.maxGrownCells = 4096;
+		CorrectionReport report;
+		CHECK(correctZones(report, corrected, 64, 64, 5, &image.rgba[0], settings));
+		CHECK(!report.events.empty());
+		CHECK(report.events[0].reason == CorrectionEvent::Solver);
+		CHECK(report.events[0].type == CorrectionEvent::Merge);
+		CHECK(report.solverSolved);
+		CHECK(report.r1Respected && report.r2Respected);   // rules not asked
+		CHECK(report.merges >= 1 && report.merges <= 2);
+		CHECK(report.unsolvableComponents == 0 && report.limitedComponents == 0);
+		// With the default growth limit the component is reported limited,
+		// not unsolvable: its conflict area must still be reported.
+		{
+			CellSolverSettings limited = settings.solver;
+			limited.maxGrownCells = 256;
+			CellProblem problem;
+			CHECK(buildCellProblem(problem, zones, 64, 64, 5, limited));
+			std::vector<unsigned> layerOf(5);
+			for(unsigned z = 0; z < 5; ++z)
+				layerOf[z] = z % 3;
+			CellSolverReport solverReport;
+			std::vector<int> owners;
+			CHECK(solveCells(solverReport, owners, problem, layerOf, limited));
+			CHECK(solverReport.limitedComponents >= 1);
+			for(size_t k = 0; k < solverReport.kernels.size(); ++k)
+				CHECK(!solverReport.kernels[k].area.empty());
+		}
+		{
+			// The corrected map is solved by the solver started from the
+			// identity projection, every cell verified.
+			CellSolverSettings solverSettings;
+			solverSettings.checkShape = false;
+			solverSettings.maxGrownCells = 4096;
+			CellProblem problem;
+			CHECK(buildCellProblem(problem, corrected, 64, 64, 5, solverSettings));
+			std::vector<unsigned> layerOf(5);
+			for(unsigned z = 0; z < 5; ++z)
+				layerOf[z] = z % 3;
+			CellSolverReport solverReport;
+			std::vector<int> owners;
+			CHECK(solveCells(solverReport, owners, problem, layerOf, solverSettings));
+			CHECK(solverReport.solved());
+			CHECK(violatingCells(problem, owners, solverSettings) == 0);
+		}
+
+		// Density: the cross on a texel centre, K = 2 (N = 3).
+		std::vector<int> cross = trapZoneMap(1);
+		colourZones(image, cross);
+		std::vector<int> correctedCross = cross;
+		settings.maxZonesPerWindow = 2;
+		settings.solver.maxGrownCells = 4096;
+		CHECK(correctZones(report, correctedCross, 24, 24, 4, &image.rgba[0], settings));
+		CHECK(report.r2Respected);
+		CHECK(report.merges >= 2);
+		bool fromR2 = false;
+		for(size_t i = 0; i < report.events.size(); ++i)
+			fromR2 = fromR2 || report.events[i].reason == CorrectionEvent::RuleR2;
+		CHECK(fromR2);
+		CHECK(liveZones(correctedCross, 4) <= 2);
+	}
+
 int main()
 {
 	testExtractClusterNonSquareFactors();
@@ -891,6 +1102,8 @@ int main()
 	testCellSolverYJunction();
 	testCellSolverGreedyLayerOf();
 	testCellSolverWheel();
+	testCorrectionThinLine();
+	testCorrectionSolverAndDensity();
 	std::printf("cdf_tests: %d checks passed\n", g_checks);
 	return 0;
 }

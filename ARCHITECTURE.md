@@ -233,7 +233,7 @@ rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 
 Deux chaînes de build coexistent, avec la même liste de sources pour la bibliothèque
 (`CDFLibrary.cpp`, `ExtractCluster.cpp`, `ExtractLayer.cpp`, `FillArea.cpp`,
-`SplitColorToLayer.cpp`, `Verify.cpp`, `CellSolver.cpp`) et pour le tester (`CDFTester.cpp`,
+`SplitColorToLayer.cpp`, `Verify.cpp`, `CellSolver.cpp`, `Correction.cpp`) et pour le tester (`CDFTester.cpp`,
 `DumpBuffer.cpp`). CMake construit en plus `cdf_verify` (outils du mode garanti,
 §7).
 
@@ -501,3 +501,20 @@ et les composantes qui dépassent la borne sont déclarées telles. Les tests
 unitaires vérifient des cas construits à la main (bandes, croix, jonction en
 Y, roues paires et impaires, règle (b)). L'écriture des textures à partir de
 la table n'est pas faite : elle dépend de B3.
+
+**Correction des zones (G6)** : `CDFLibrary/src/Correction.{hpp,cpp}` (bibliothèque),
+exposée par l'option `--correct FILE.tga` de `cdf_verify`. Principe : le contrat ne
+refuse jamais une image, il la corrige explicitement et le rapporte. Chaque tour
+rogne les zones dont une partie est plus fine que `d` (R1 : leurs pixels trop fins
+sont donnés aux zones voisines, c'est l'ouverture morphologique de la règle, qui
+arrondit les angles vifs), épaissit ou supprime les zones entièrement trop fines
+(traits, points, selon la politique `--thin-policy`), fusionne dans chaque fenêtre
+en violation la zone de moindre importance (aire × contraste) (R2), puis relance le
+solveur sur les noyaux insolubles et fusionne dans leur aire de conflit ; la boucle
+s'arrête à la stabilisation ou à `maxRounds`. Le rapport liste les événements
+(rognage, épaississement, fusion, règle, zones, pixels). Mesurée pour l'instant
+seulement sur la segmentation de remplacement (qui n'a pas de zones à protéger :
+`patrick_star_512.tga` est réduit à 4 zones) ; les tests unitaires
+(`testCorrectionThinLine`, `testCorrectionSolverAndDensity`) portent sur des cas
+construits. Non fait : masque de priorité, déplacement de jonction, encodage de
+l'image corrigée (G7, dépend de B3). Détails dans `docs/guaranteed_mode.md`, §12.
