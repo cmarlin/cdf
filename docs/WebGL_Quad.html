@@ -85,6 +85,11 @@ framerate {
     uniform sampler2D sampler2d2;
     // 1.0: paint in magenta the pixels that no layer covers (diagnostic).
     uniform float u_showHoles;
+    // Diagnostic: -1.0 draws the CDF; 0.0, 1.0 or 2.0 draws only that layer,
+    // its colour over white with its antialiasing weight, or its alpha in grey
+    // when u_showAlpha is 1.0 (the boundary, alpha 0.5, is then mid grey).
+    uniform float u_only;
+    uniform float u_showAlpha;
 
     varying vec2 v_texCoord;
 
@@ -133,6 +138,15 @@ framerate {
 
         if(u_showHoles > 0.5 && covered < 0.5)
             gl_FragColor = vec4(1.0, 0.0, 1.0, 1.0);
+
+        if(u_only > -0.5)
+        {
+            vec4 layer = u_only < 0.5 ? color0 : (u_only < 1.5 ? color1 : color2);
+            // The last layer is opaque (background): weight 1.
+            float weight = u_only > 1.5 ? 1.0 : layerWeight(layer.w);
+            gl_FragColor = u_showAlpha > 0.5 ? vec4(vec3(layer.w), 1.0)
+                                             : vec4(mix(vec3(1.0), layer.rgb, weight), 1.0);
+        }
     }
 	
 		// clean AA ?
@@ -175,6 +189,7 @@ void main() {
     //   ?svg=FILE       image of the SVG panel (default patrick_star.svg)
     //   ?view=S,X,Y     initial zoom S and pan X,Y in CSS pixels of a panel
     //                   (in capture mode: pixels of the frame), default 1,0,0
+    //   ?only=N         draw only layer N (0 to 2); &alpha: its alpha in grey
     //   ?holes          start with the magenta holes shown
     //   ?capture        draw one frame of SIZE x SIZE pixels once the textures are
     //   &size=SIZE      loaded (default 512), and write it as a PNG data URL in
@@ -187,6 +202,9 @@ void main() {
     g.panelSize = g.captureSize;
     // ?holes: paint in magenta the pixels that no layer covers (as the checkbox).
     g.holesParam = g.params.has('holes');
+    // ?only=N: draw only layer N (0 to 2); with &alpha, its alpha in grey.
+    g.only = g.params.has('only') ? parseInt(g.params.get('only'), 10) : -1;
+    g.showAlpha = g.params.has('alpha');
 
 //
 // makePlane
@@ -293,6 +311,8 @@ function makePlane(ctx)
         g.showHolesLoc = gl.getUniformLocation(programCDF, "u_showHoles");
         g.showHoles = g.holesParam;
         gl.uniform1f(g.showHolesLoc, 0);
+        g.onlyLoc = gl.getUniformLocation(programCDF, "u_only");
+        g.showAlphaLoc = gl.getUniformLocation(programCDF, "u_showAlpha");
 
         // Create a box. On return 'gl' contains a 'box' property with
         // the BufferObjects containing the arrays for vertices,
@@ -425,6 +445,8 @@ function makePlane(ctx)
         g.mvpMatrix.multiply(g.mvMatrix);
         g.mvpMatrix.setUniform(gl, g.u_modelViewProjMatrixLocCDF, false);
         gl.uniform1f(g.showHolesLoc, g.showHoles ? 1 : 0);
+        gl.uniform1f(g.onlyLoc, g.only);
+        gl.uniform1f(g.showAlphaLoc, g.showAlpha ? 1 : 0);
 
         // Bind the texture to use
 		gl.activeTexture(gl.TEXTURE0);
@@ -658,6 +680,15 @@ object-fit: fill
         <input type="range" class="zoom-range">
         <button class="reset">Reset</button>
         <label><input type="checkbox" onchange="g.showHoles = this.checked">Pixels without layer in magenta</label>
+        <select onchange="var v = this.value.split(','); g.only = +v[0]; g.showAlpha = v[1] == 'a';">
+          <option value="-1">All layers</option>
+          <option value="0">Layer 0</option>
+          <option value="1">Layer 1</option>
+          <option value="2">Layer 2 (background)</option>
+          <option value="0,a">Layer 0 alpha</option>
+          <option value="1,a">Layer 1 alpha</option>
+          <option value="2,a">Layer 2 alpha</option>
+        </select>
       </div>
       <script>
         (function() {
