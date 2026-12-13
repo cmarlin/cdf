@@ -1,6 +1,7 @@
 #ifndef VTCLUSTER_HPP
 #define VTCLUSTER_HPP
 
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -82,7 +83,7 @@ inline void addClusterLink(std::map<ClusterId, VTCluster>& _clusterGraph,
 			unsigned cluster = _from[j*_stride + i];
 			//if(fromSet.find(cluster)==fromSet.end())
 			//	fromSet.insert(cluster);
-			if(find(fromSet.begin(), fromSet.end(), cluster)==fromSet.end())
+			if(std::find(fromSet.begin(), fromSet.end(), cluster)==fromSet.end())
 				fromSet.push_back(cluster);
 		}
 	}
@@ -94,7 +95,7 @@ inline void addClusterLink(std::map<ClusterId, VTCluster>& _clusterGraph,
 			unsigned cluster = _to[j*_stride + i];
 			//if(toSet.find(cluster)==toSet.end())
 			//	toSet.insert(cluster);
-			if(find(toSet.begin(), toSet.end(), cluster)==toSet.end())
+			if(std::find(toSet.begin(), toSet.end(), cluster)==toSet.end())
 				toSet.push_back(cluster);
 		}
 	}

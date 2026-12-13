@@ -240,6 +240,11 @@ pour le tester, `<stdlib.h>` ; la bibliothèque inclut aussi `<string.h>`. Ces e
 taille constante. Le type `signed` a été remplacé par `int` : c'est le même type
 en C++ standard, le changement est purement cosmétique.
 
+`CDFTester` lit un TGA true colour de 24 ou 32 bits, compressé ou non, quelle que
+soit son origine (le buffer est toujours lu avec la ligne 0 en haut), et écrit des
+TGA 32 bits à origine en haut à gauche. Codes de retour : 0 succès, 1 usage,
+2 entrée illisible ou non prise en charge, 3 échec de l'encodage.
+
 **Banc de mesure et tests** (`tests/`) : `cdf_bench` encode des images, décode les
 couches avec une réplique logicielle du shader de la démo (`Decoder.cpp`), calcule
 les métriques (`Metrics.cpp`) et compare le résultat avec `tests/baseline.txt`
@@ -327,7 +332,10 @@ ils ont été retirés du dépôt, l'historique git les conserve.
 
 ## 6. Bogues et limites repérés à la lecture
 
-À confirmer empiriquement avant correction ; déduits du code.
+Cette liste décrit le code d'origine. Les points **1, 2, 3, 7, 8, 9, 11 et 12 sont
+corrigés** (ROADMAP 0.2) : chaque correction a son test dans `tests/unit_tests.cpp`
+(`ctest`, `cdf_unit_tests`, `cdf_tester_*`). Les points 4, 5, 6 et 10 restent ouverts
+et sont traités par la ROADMAP (B3, B2, B2, phase 0.3).
 
 1. **Facteur non carré** : dans `extractCluster`, les deux facteurs sont inversés.
    L'offset vertical vaut `j*_inWidth*widthRatio` au lieu de `heightRatio`, et
@@ -391,15 +399,15 @@ l'encodeur.
 |---|---|---|---|---|
 | `disk` | 1,08 % | 0,00 % | 0,00 % | 23,35 dB |
 | `flag` | 0,78 % | 0,00 % | 0,00 % | 27,37 dB |
-| `checker8` | 23,93 % | 3,15 % | 0,32 % | 9,74 dB |
+| `checker8` | 23,80 % | 2,82 % | 0,35 % | 10,00 dB |
 | `lines_h` (traits de 1 à 4 px) | 2,63 % | 0,00 % | 0,80 % | 24,11 dB |
-| `lines_diag` | 13,48 % | 0,12 % | 6,01 % | 15,94 dB |
+| `lines_diag` | 13,44 % | 0,12 % | 6,03 % | 15,94 dB |
 | `cross_texel`, `cross_cell` | 0,79 % | 0,01 % | 0,00 % | 27,9 / 29,3 dB |
 | `wheel5` | 3,24 % | 0,09 % | 0,00 % | 22,01 dB |
 | `rings` | 8,94 % | 0,05 % | 0,00 % | 18,13 dB |
-| `noise` | 60,07 % | 0,00 % | 10,85 % | 10,88 dB |
-| `patrick` | 4,56 % | 0,29 % | 1,25 % | 24,17 dB |
-| `patrick_flipped` | 4,59 % | 0,30 % | 1,32 % | 24,16 dB |
+| `noise` | 60,00 % | 0,00 % | 10,85 % | 10,89 dB |
+| `patrick` | 4,53 % | 0,27 % | 1,33 % | 24,18 dB |
+| `patrick_flipped` | 4,54 % | 0,29 % | 1,30 % | 24,11 dB |
 
 Sur `patrick`, par couleur exacte de la source :
 

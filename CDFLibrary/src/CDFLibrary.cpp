@@ -45,6 +45,24 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 	////
 	/// check input parameters
 	//
+	if(_inputData.m_width==0 || _inputData.m_height==0 || _outputData.m_width==0 || _outputData.m_height==0)
+	{
+		_result.m_status = EncodeResult::EncodeStatus_Failed;
+		_result.m_msg = "input and output resolutions must not be zero";
+		return;
+	}
+	if(_inputData.m_bufferRGBA8 == NULL)
+	{
+		_result.m_status = EncodeResult::EncodeStatus_Failed;
+		_result.m_msg = "invalid (null) input buffer";
+		return;
+	}
+	if(_config.m_layer==0)
+	{
+		_result.m_status = EncodeResult::EncodeStatus_Failed;
+		_result.m_msg = "at least one layer is required";
+		return;
+	}
 	if(_outputData.m_width>_inputData.m_width || _outputData.m_height>_inputData.m_height)
 	{
 		_result.m_status = EncodeResult::EncodeStatus_Failed;
@@ -135,6 +153,10 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 	printf("extract clusters...\n");
 	std::map<ClusterId, VTCluster> clusterGraph;
 	extractCluster(clusterGraph, widthLR, heightLR, clusterIdHR, widthHR, heightHR);
+	// A cluster without any neighbour (isolated tile, single texel output, uniform
+	// image) has no link: it must still get a node, or it would never be assigned to a layer.
+	for(unsigned i = 0; i < clusterIdHR.size(); ++i)
+		addOrGetCluster(clusterGraph, clusterIdHR[i]);
 	printf("extract clusters done\n");
 
 	unsigned layerCount = _config.m_layer;
@@ -142,7 +164,7 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 	printf("extract layers...\n");
 	unsigned remainErrors = extractLayers(layers, layerCount, clusterGraph);
 	unsigned allErrors = sumOfConflicts(clusterGraph);
-	printf("remains %d errors out of %d (%.02f%%)\n", remainErrors, allErrors, (float)remainErrors*100/allErrors);
+	printf("remains %d errors out of %d (%.02f%%)\n", remainErrors, allErrors, allErrors ? (float)remainErrors*100/allErrors : 0.0f);
 	printf("extract layers done\n");
 
 	printf("split colors to buffers...\n");

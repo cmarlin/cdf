@@ -21,8 +21,8 @@ static void countConflictsPerLayer(
 	_conflictsPerLayer.assign(_layers.size(), 0);
 
 	std::map<ClusterId, VTCluster>::const_iterator it = _clusterGraph.find(_cluster);
-	const VTCluster& cluster = it->second;
 	assert(it != _clusterGraph.end());
+	const VTCluster& cluster = it->second;
 
 	for(std::map<ClusterId, VTLink>::const_iterator itLink = cluster.m_links.begin(); 
 		itLink!=cluster.m_links.end(); 
@@ -94,17 +94,19 @@ unsigned extractLayers(std::vector<std::set<ClusterId>>& _layers,
 	return remainingConflicts;
 }
 
+// Total weight of the conflicts, each pair of clusters counted once: links are
+// stored in both directions, so only the link from the smaller id is counted.
 unsigned sumOfConflicts(const std::map<ClusterId, VTCluster>& _clusterGraph)
 {
 	unsigned conflictsSum = 0;
 	for(std::map<ClusterId, VTCluster>::const_iterator it = _clusterGraph.begin(); it!=_clusterGraph.end(); it++)
 	{
-		std::pair<ClusterId, unsigned> clusterWithFullCost;
-		clusterWithFullCost.first = it->first;
-		//clusterWithFullCost.second = it->second.SumOfCount();
-		unsigned conflictCount = it->second.SumOfCount();
-		conflictsSum += conflictCount;
+		for(std::map<ClusterId, VTLink>::const_iterator itLink = it->second.m_links.begin();
+			itLink != it->second.m_links.end(); ++itLink)
+		{
+			if(itLink->first > it->first)
+				conflictsSum += itLink->second.m_count;
+		}
 	}
 	return conflictsSum;
 }
-

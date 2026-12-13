@@ -28,7 +28,7 @@ void dumpBufferUB(const char* filename, const uint8_t* _data, const int _width, 
 		outHeader.height = _height;
 		outHeader.imagetype = IMAGE_TYPE_BGR;
 		outHeader.bits = 32;
-		outHeader.descriptor = DESCRIPTOR_H_FLIP;
+		outHeader.descriptor = DESCRIPTOR_TOP_TO_BOTTOM | DESCRIPTOR_ALPHA8;   // buffer row 0 is the top row
 
 		writeTGA(&outHeader, fout);
 		int bytewrote = fwrite(outData, 1, _width*_height*4, fout);
@@ -61,7 +61,7 @@ void dumpBuffer4UB(const char* filename, const uint8_t* _data, const int _width,
 		outHeader.height = _height;
 		outHeader.imagetype = IMAGE_TYPE_BGR;
 		outHeader.bits = 32;
-		outHeader.descriptor = DESCRIPTOR_H_FLIP;
+		outHeader.descriptor = DESCRIPTOR_TOP_TO_BOTTOM | DESCRIPTOR_ALPHA8;   // buffer row 0 is the top row
 
 		writeTGA(&outHeader, fout);
 		int bytewrote = fwrite(outData, 1, _width*_height*4, fout);
@@ -94,7 +94,7 @@ void dumpBufferUI(const char* filename, const unsigned int * _data, const int _w
 		outHeader.height = _height;
 		outHeader.imagetype = IMAGE_TYPE_BGR;
 		outHeader.bits = 32;
-		outHeader.descriptor = DESCRIPTOR_H_FLIP;
+		outHeader.descriptor = DESCRIPTOR_TOP_TO_BOTTOM | DESCRIPTOR_ALPHA8;   // buffer row 0 is the top row
 
 		writeTGA(&outHeader, fout);
 		int bytewrote = fwrite(outData, 1, _width*_height*4, fout);

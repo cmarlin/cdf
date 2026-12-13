@@ -39,22 +39,31 @@ void extractCluster(std::map<ClusterId, VTCluster>& _clusterGraph,
 		const int _outWidth, const int _outHeight,
 		const std::vector<ClusterId>& _clusterIds, const unsigned _inWidth, const unsigned _inHeight)
 {
-	unsigned widthRatio = _inWidth / _outWidth;
-	unsigned heightRatio = _inHeight / _outHeight;
-	for(int j=0; j<(_outHeight-1); ++j)
-	{
-		for(int i=0; i<(_outWidth-1); ++i)
-		{
-			unsigned offsetUL = (j*_inWidth*widthRatio)+(i*heightRatio);
-			unsigned offsetUR = (j*_inWidth*widthRatio)+((i+1)*heightRatio);
-			unsigned offsetDL = ((j+1)*_inWidth*widthRatio)+(i*heightRatio);
-			unsigned offsetDR = ((j+1)*_inWidth*widthRatio)+((i+1)*heightRatio);
-			//assert(offsetDR<_cluster.size());
+	const unsigned widthRatio = _inWidth / _outWidth;
+	const unsigned heightRatio = _inHeight / _outHeight;
 
-			addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, &_clusterIds[offsetUL], &_clusterIds[offsetUR]);
-			addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, &_clusterIds[offsetUL], &_clusterIds[offsetDL]);
-			addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, &_clusterIds[offsetUL], &_clusterIds[offsetDR]);
-			addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, &_clusterIds[offsetDL], &_clusterIds[offsetUR]);
+	// Block of pixels starting at the top-left corner of tile (i, j).
+	const ClusterId* block = &_clusterIds[0];
+
+	// Every tile is compared with its right and bottom neighbours, including on
+	// the last row and column, and the two diagonals of every interior cell.
+	for(int j = 0; j < _outHeight; ++j)
+	{
+		for(int i = 0; i < _outWidth; ++i)
+		{
+			const ClusterId* upperLeft = block + (j * heightRatio) * _inWidth + i * widthRatio;
+			const ClusterId* upperRight = upperLeft + widthRatio;
+			const ClusterId* lowerLeft = upperLeft + heightRatio * _inWidth;
+			const ClusterId* lowerRight = lowerLeft + widthRatio;
+			if(i + 1 < _outWidth)
+				addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, upperLeft, upperRight);
+			if(j + 1 < _outHeight)
+				addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, upperLeft, lowerLeft);
+			if(i + 1 < _outWidth && j + 1 < _outHeight)
+			{
+				addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, upperLeft, lowerRight);
+				addClusterLink(_clusterGraph, widthRatio, heightRatio, _inWidth, lowerLeft, upperRight);
+			}
 		}
 	}
 }

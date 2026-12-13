@@ -55,8 +55,8 @@ struct Image
 	}
 };
 
-// True colour TGA (24 or 32 bits, uncompressed or RLE), any origin. Alpha is
-// forced to 255. Returns false and fills _error when the file is unsupported.
+// True colour TGA (24 or 32 bits, uncompressed or RLE), any origin. The alpha
+// of 24 bit and greyscale files is 255. Returns false and fills _error when the file is unsupported.
 bool loadTGA(const std::string& _path, Image& _image, std::string& _error);
 
 // Uncompressed 32 bit TGA, origin top-left, 8 bits of alpha declared.

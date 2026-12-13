@@ -65,7 +65,7 @@ public:
 class EncodeConfiguration
 {
 public:
-	unsigned	m_layer;	/// [0;CDF_MAX_LAYERS]
+	unsigned	m_layer;	/// [1;CDF_MAX_LAYERS]
 
 	EncodeConfiguration()
 		:m_layer(0)
@@ -83,7 +83,7 @@ public:
 	};
 
 	EncodeStatus	m_status;
-	char*			m_msg;		// null if invalid
+	const char*	m_msg;		// null if valid
 
 	EncodeResult()
 		:m_status(EncodeStatus_Success)

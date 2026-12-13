@@ -25,7 +25,7 @@ if(CDF_BUILD_TESTER)
 	target_link_libraries(CDFTester PRIVATE CDFLibrary)
 endif()
 
-# Measurement bench (ROADMAP 0.1) and non regression test.
+# Measurement bench (ROADMAP 0.1), unit tests and non regression test.
 include(CTest)
 if(BUILD_TESTING)
 	add_executable(cdf_bench
@@ -38,4 +38,22 @@ if(BUILD_TESTING)
 	target_compile_definitions(cdf_bench PRIVATE CDF_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 	add_test(NAME cdf_bench_regression
 		COMMAND cdf_bench --corpus --baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/baseline.txt)
+
+	if(CDF_BUILD_TESTER)
+		add_executable(cdf_tests
+			tests/unit_tests.cpp
+			tests/Image.cpp
+			CDFTester/DumpBuffer.cpp
+		)
+		target_link_libraries(cdf_tests PRIVATE CDFLibrary)
+		target_include_directories(cdf_tests PRIVATE
+			${CMAKE_CURRENT_SOURCE_DIR}/CDFLibrary/src ${CMAKE_CURRENT_SOURCE_DIR}/CDFTester)
+		add_test(NAME cdf_unit_tests COMMAND cdf_tests)
+
+		# ARCHITECTURE.md §6.9: exit codes and messages of the tester.
+		add_test(NAME cdf_tester_usage COMMAND CDFTester)
+		set_tests_properties(cdf_tester_usage PROPERTIES PASS_REGULAR_EXPRESSION "usage:")
+		add_test(NAME cdf_tester_missing_file COMMAND CDFTester ${CMAKE_CURRENT_BINARY_DIR}/does_not_exist.tga)
+		set_tests_properties(cdf_tester_missing_file PROPERTIES PASS_REGULAR_EXPRESSION "cannot open")
+	endif()
 endif()

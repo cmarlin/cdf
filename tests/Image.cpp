@@ -34,7 +34,7 @@ bool loadTGA(const std::string& _path, Image& _image, std::string& _error)
 	}
 	const unsigned idLength = data[0];
 	const unsigned colourMapType = data[1];
-	const unsigned imageType = data[2] & 0x0f;
+	const unsigned imageType = data[2] & 0x07;
 	const bool rle = (data[2] & 0x08) != 0;
 	const unsigned width = le16(&data[12]);
 	const unsigned height = le16(&data[14]);
@@ -61,7 +61,7 @@ bool loadTGA(const std::string& _path, Image& _image, std::string& _error)
 	}
 
 	// Decode the pixel stream in storage order (greyscale expanded to RGB).
-	std::vector<uint8_t> pixels((size_t)width * height * 3);
+	std::vector<uint8_t> pixels((size_t)width * height * 4);
 	size_t offset = 18 + idLength;
 	size_t written = 0;
 	const size_t pixelCount = (size_t)width * height;
@@ -89,16 +89,18 @@ bool loadTGA(const std::string& _path, Image& _image, std::string& _error)
 		for(unsigned i = 0; i < count; ++i, ++written)
 		{
 			const uint8_t* src = &data[offset + (repeat ? 0 : i) * bytesPerPixel];
-			uint8_t* dst = &pixels[written * 3];
+			uint8_t* dst = &pixels[written * 4];
 			if(bytesPerPixel == 1)
 			{
 				dst[0] = dst[1] = dst[2] = src[0];
+				dst[3] = 0xff;
 			}
 			else
 			{
 				dst[0] = src[2];
 				dst[1] = src[1];
 				dst[2] = src[0];
+				dst[3] = bytesPerPixel == 4 ? src[3] : 0xff;
 			}
 		}
 		offset += toRead * bytesPerPixel;
@@ -111,12 +113,12 @@ bool loadTGA(const std::string& _path, Image& _image, std::string& _error)
 		for(unsigned column = 0; column < width; ++column)
 		{
 			const unsigned x = rightToLeft ? width - 1 - column : column;
-			const uint8_t* src = &pixels[((size_t)row * width + column) * 3];
+			const uint8_t* src = &pixels[((size_t)row * width + column) * 4];
 			uint8_t* dst = &_image.rgba[((size_t)y * width + x) * 4];
 			dst[0] = src[0];
 			dst[1] = src[1];
 			dst[2] = src[2];
-			dst[3] = 0xff;
+			dst[3] = src[3];
 		}
 	}
 	return true;
