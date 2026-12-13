@@ -151,18 +151,16 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 	}*/
 
 	printf("extract clusters...\n");
-	std::map<ClusterId, VTCluster> clusterGraph;
+	ClusterGraph clusterGraph;
 	extractCluster(clusterGraph, widthLR, heightLR, clusterIdHR, widthHR, heightHR);
 	// A cluster without any neighbour (isolated tile, single texel output, uniform
-	// image) has no link: it must still get a node, or it would never be assigned to a layer.
-	for(unsigned i = 0; i < clusterIdHR.size(); ++i)
-		addOrGetCluster(clusterGraph, clusterIdHR[i]);
+	// image) has no link: the graph still holds a node for it, so that it gets a layer.
 	printf("extract clusters done\n");
 
-	unsigned layerCount = _config.m_layer;
-	std::vector<std::set<ClusterId>> layers;
 	printf("extract layers...\n");
-	unsigned remainErrors = extractLayers(layers, layerCount, clusterGraph);
+	const unsigned layerCount = _config.m_layer;
+	std::vector<LayerId> layerOf;
+	unsigned remainErrors = extractLayers(layerOf, layerCount, clusterGraph);
 	unsigned allErrors = sumOfConflicts(clusterGraph);
 	printf("remains %d errors out of %d (%.02f%%)\n", remainErrors, allErrors, allErrors ? (float)remainErrors*100/allErrors : 0.0f);
 	printf("extract layers done\n");
@@ -175,7 +173,7 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 		buffers[i] = _outputData.m_bufferRGBA8[i];
 	}
 
-	splitBuffer(buffers, layers, 
+	splitBuffer(buffers, layerOf, 
 		widthLR, heightLR,
 		clusterIdHR, inDataHR, widthHR, heightHR);
 	printf("split colors to buffers done\n");

@@ -20,12 +20,6 @@ namespace
 	#define CHECK(_condition) \
 		do { ++g_checks; if(!(_condition)) { std::fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #_condition); std::exit(1); } } while(0)
 
-	bool hasLink(const std::map<ClusterId, VTCluster>& _graph, ClusterId _a, ClusterId _b)
-	{
-		std::map<ClusterId, VTCluster>::const_iterator it = _graph.find(_a);
-		return it != _graph.end() && it->second.m_links.count(_b) != 0;
-	}
-
 	// Cluster ids of a 16x8 image read with a 4x4 texel grid: the factors are
 	// 4 in width and 2 in height.
 	std::vector<ClusterId> nonSquareIds()
@@ -45,11 +39,11 @@ namespace
 	// cluster 3 on its lower right diagonal.
 	void testExtractClusterNonSquareFactors()
 	{
-		std::map<ClusterId, VTCluster> graph;
+		ClusterGraph graph;
 		extractCluster(graph, 4, 4, nonSquareIds(), 16, 8);
-		CHECK(hasLink(graph, 2, 0));
-		CHECK(hasLink(graph, 2, 3));
-		CHECK(hasLink(graph, 3, 2));
+		CHECK(graph.hasLink(2, 0));
+		CHECK(graph.hasLink(2, 3));
+		CHECK(graph.hasLink(3, 2));
 	}
 
 	// §6.7: clusters meeting only along the last row of tiles must be linked.
@@ -59,19 +53,18 @@ namespace
 		for(unsigned y = 4; y < 8; ++y)
 			for(unsigned x = 0; x < 8; ++x)
 				ids[y * 8 + x] = x < 4 ? 1 : 2;
-		std::map<ClusterId, VTCluster> graph;
+		ClusterGraph graph;
 		extractCluster(graph, 2, 2, ids, 8, 8);
-		CHECK(hasLink(graph, 1, 2));
-		CHECK(hasLink(graph, 0, 1));
-		CHECK(hasLink(graph, 0, 2));
+		CHECK(graph.hasLink(1, 2));
+		CHECK(graph.hasLink(0, 1));
+		CHECK(graph.hasLink(0, 2));
 
 		// Last column only: clusters meeting along the right border.
 		for(unsigned y = 0; y < 8; ++y)
 			for(unsigned x = 0; x < 8; ++x)
 				ids[y * 8 + x] = y < 4 ? (x < 4 ? 4 : 5) : 4;
-		graph.clear();
 		extractCluster(graph, 2, 2, ids, 8, 8);
-		CHECK(hasLink(graph, 4, 5));
+		CHECK(graph.hasLink(4, 5));
 	}
 
 	// §6.7: an output of one texel must be encoded, not skipped.
@@ -152,19 +145,20 @@ namespace
 	// printed by the library is the real one.
 	void testSumOfConflictsCountsEachPairOnce()
 	{
-		std::map<ClusterId, VTCluster> graph;
-		std::map<ClusterId, VTCluster>::iterator a = addOrGetCluster(graph, 0);
-		std::map<ClusterId, VTCluster>::iterator b = addOrGetCluster(graph, 1);
-		std::map<ClusterId, VTCluster>::iterator c = addOrGetCluster(graph, 2);
-		addClusterLink(a, 1, 5);
-		addClusterLink(b, 0, 5);
-		addClusterLink(b, 2, 2);
-		addClusterLink(c, 1, 2);
+		ClusterGraph graph;
+		graph.reset(3);
+		graph.addLink(0, 1, 5);
+		graph.addLink(1, 0, 5);
+		graph.addLink(1, 2, 2);
+		graph.addLink(2, 1, 2);
 		CHECK(sumOfConflicts(graph) == 7);
-		std::vector<std::set<ClusterId> > layers;
-		CHECK(extractLayers(layers, 1, graph) == 7);
-		CHECK(extractLayers(layers, 3, graph) == 0);
-		CHECK(layers.size() == 3);
+		std::vector<LayerId> layerOf;
+		CHECK(extractLayers(layerOf, 1, graph) == 7);
+		CHECK(extractLayers(layerOf, 3, graph) == 0);
+		CHECK(layerOf.size() == 3);
+		CHECK(layerOf[0] != layerOf[1]);
+		CHECK(layerOf[1] != layerOf[2]);
+		CHECK(layerOf[0] == 1 && layerOf[1] == 0 && layerOf[2] == 1);
 	}
 
 	// ---- TGA (§6.11 and §6.12) ----

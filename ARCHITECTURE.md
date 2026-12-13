@@ -55,11 +55,11 @@ InputData (RGBA8, W×H)                        OutputData (N × RGBA8, w×h), w 
  │
  ├─3. graphe de conflits       extractCluster()            ExtractCluster.cpp + VTCluster.hpp
  │     sommet = cluster, arc pondéré = co-présence dans deux tuiles LR voisines
- │     → std::map<ClusterId, VTCluster>
+ │     → ClusterGraph (vecteurs indexés par id de cluster)
  │
  ├─4. affectation aux couches  extractLayers()             ExtractLayer.cpp
  │     glouton : plus gros cluster d'abord, couche avec le moins de conflits
- │     → std::vector<std::set<ClusterId>> (N ensembles)
+ │     → std::vector<LayerId> layerOf (couche de chaque cluster)
  │
  └─5. écriture des couches     splitBuffer()               SplitColorToLayer.cpp
        pour chaque couche : masque HR → distances → 4 échantillons par texel LR
@@ -103,21 +103,26 @@ Pour chaque paire de tuiles LR adjacentes horizontalement ou verticalement, on
 compare les quatre **coins** de ces deux tuiles, c'est-à-dire des blocs HR de f×f
 pixels (4×4 pour f=4) pris en UL, UR, DL et DR. Quatre comparaisons par tuile :
 UL↔UR, UL↔DL, UL↔DR, DL↔UR. Pour chaque couple `(a, b)` avec `a` présent dans le
-premier bloc, `b` dans le second et `a ≠ b`, `addClusterLink` incrémente `graph[a].links[b].count` et
-symétriquement `graph[b].links[a].count`.
+premier bloc, `b` dans le second et `a ≠ b`, `ClusterGraph::addLink` ajoute 1 au poids de l'arc `a→b` et
+symétriquement `b→a`.
 
 Un arc existe donc dès que deux clusters partagent un voisinage de texel : c'est
 précisément la condition pour que leurs champs de distance se chevauchent s'ils
 sont dans la même couche. Un cluster isolé dans ses tuiles n'a aucun arc.
 
-`VTCluster::m_count` est incrémenté une fois par couple (a, b) et par paire de
-blocs : ce n'est **pas** un nombre de pixels.
+Le graphe (`VTCluster.hpp`) est un `std::vector<std::vector<VTLink>>` : une entrée
+par id de cluster, avec la liste de ses arcs triée par voisin. Les ids étant
+consécutifs (0 à C−1, C = id max + 1), un cluster isolé a une entrée vide. Les ids
+distincts d'un bloc de f×f pixels sont collectés en O(1) par pixel à l'aide d'une
+marque par bloc (`_stamp`), au lieu d'un `find` linéaire. Complexité :
+O(tuiles × f² + arcs).
 
 ### Étape 4 — affectation aux couches (`extractLayers`, `ExtractLayer.cpp`)
 
 Heuristique gloutonne en deux temps :
 
-1. tri des clusters par somme des poids de leurs arcs décroissante (`SumOfCount()`) ;
+1. tri (`std::stable_sort`) des clusters par somme des poids de leurs arcs
+   décroissante (`ClusterGraph::sumOfWeights`), à poids égal ordre croissant des ids ;
 2. pour chaque cluster dans cet ordre, choix de la couche qui minimise la somme des
    poids des arcs le reliant à des clusters **déjà placés** dans cette couche
    (`countConflictsPerLayer`). En cas d'égalité, la couche d'indice le plus faible.
@@ -125,11 +130,15 @@ Heuristique gloutonne en deux temps :
 La valeur retournée est la somme de ces minima, soit le poids des conflits non
 résolus ; `sumOfConflicts()` fournit le dénominateur affiché par le tester.
 Complexité O(C × N × degré moyen). Aucune optimisation globale (ni recuit ni
-échange) : le résultat dépend de l'ordre de visite.
+échange) : le résultat dépend de l'ordre de visite, donc de l'ordre des égalités
+du tri (stable depuis la phase 0.3 ; auparavant `std::sort`, dont l'ordre des
+égalités dépendait de l'implémentation de la STL).
+
+Le résultat est `layerOf[cluster]` (`LayerId`, 8 bits).
 
 ### Étape 5 — écriture d'une couche (`splitBuffer`, `SplitColorToLayer.cpp`)
 
-Pour une couche (un ensemble de clusters) :
+Pour une couche (les clusters dont `layerOf` vaut cet indice) :
 
 1. **Masque HR** : `nearestDistance = 0` et `nearestPixel = soi-même` pour les pixels
    de la couche ; `SHRT_MAX` et `~0` ailleurs.
@@ -274,12 +283,14 @@ ligne de base est un changement de comportement : elle se relit dans le diff.
 préparer l'entrée puis lance l'encodage. Windows uniquement, hors CMake.
 
 Vérification : construit avec g++ 13 et clang 18 (Linux), en Debug et Release. Le
-tester encode `patrick_star_512.png` (converti en TGA) en ~0,3 s ; la sortie est
-octet pour octet identique à celle du code d'origine compilé manuellement avec les
-mêmes contournements (3 couches, facteur 4, « 9,89 % » de conflits affichés, voir
-§6.3), y compris après le passage de `tagArea` en itératif. Le chiffre de 9,89 %
-suppose une entrée écrite de bas en haut, comme la produit ImageMagick ; le lecteur
-ignore le descripteur, et une entrée écrite de haut en bas donne 9,95 %.
+tester encode `patrick_star_512.png` (converti en TGA) en ~0,07 s. Au moment du
+portage, la sortie était octet pour octet identique à celle du code d'origine
+compilé manuellement avec les mêmes contournements (3 couches, facteur 4) ; ce
+n'est plus le cas depuis les corrections de la phase 0.2 et le changement d'ordre
+des égalités de la phase 0.3, qui ont tous deux un test de non-régression
+(`cdf_bench`, `tests/baseline.txt`). Le pourcentage de conflits affiché par le
+tester (« 9,89 % » au moment du portage) suppose une entrée écrite de bas en haut,
+comme la produit ImageMagick ; le lecteur tient désormais compte du descripteur.
 
 Deux pièges de dépôt :
 
@@ -311,13 +322,9 @@ ils ont été retirés du dépôt, l'historique git les conserve.
 
 - `CDFLibrary.cpp` : réduction de la carte des clusters en LR (`shrink2DBufferUI`) et
   image de référence LR (`shrink2DBuffer4UB`) ; fonctions depuis disparues du dépôt.
-- `ExtractCluster.cpp` : ancienne version pixel à pixel du graphe, avant l'échelle LR.
-- `ExtractLayer.cpp` : ancienne formule de coût pour le tri.
 - `SplitColorToLayer.cpp` : cas « image entièrement couverte » et calcul de
   `dStep/oStep` ; `std::vector<unsigned> trash` alloué pour la seconde propagation.
-- `VTCluster.hpp` : version `std::set` de l'intersection des blocs.
 - `CDFTester.cpp` : FreeImage, corps vides des handlers de callback.
-- `ExtractLayer.hpp` inclut `stdafx.h` : un en-tête qui dépend de l'en-tête précompilé.
 
 ### API inutilisée
 
@@ -340,9 +347,9 @@ ils ont été retirés du dépôt, l'historique git les conserve.
 ## 6. Bogues et limites repérés à la lecture
 
 Cette liste décrit le code d'origine. Les points **1, 2, 3, 7, 8, 9, 11 et 12 sont
-corrigés** (ROADMAP 0.2) : chaque correction a son test dans `tests/unit_tests.cpp`
+corrigés** (ROADMAP 0.2), le point **10** également (ROADMAP 0.3) : chaque correction a son test dans `tests/unit_tests.cpp`
 (`ctest`, `cdf_unit_tests`, `cdf_tester_*`). Les points 4, 5, 6 et 10 restent ouverts
-et sont traités par la ROADMAP (B3, B2, B2, phase 0.3).
+et sont traités par la ROADMAP (B3, B2, B2).
 
 1. **Facteur non carré** : dans `extractCluster`, les deux facteurs sont inversés.
    L'offset vertical vaut `j*_inWidth*widthRatio` au lieu de `heightRatio`, et
@@ -378,8 +385,15 @@ et sont traités par la ROADMAP (B3, B2, B2, phase 0.3).
    (`return -1` sans libération). Si le fichier d'entrée ne s'ouvre pas, le tester
    s'arrête sans message avec le code 0 (succès).
 10. **Performances** : `std::map`/`std::set` partout, `find` linéaire sur vecteurs
-    dans `addClusterLink`. Suffisant pour des images de test, à revoir pour de
-    grandes images.
+    dans `addClusterLink`. **Corrigé (0.3)** : `ClusterGraph`, `layerOf` et la
+    marque par bloc remplacent ces structures. Mesure A/B (même machine, build
+    Release, temps réel de `CDFTester`, fichier lu et couches écrites compris) :
+    `cartoon2048` 1,02 → 0,58 s, `noise2048` 1,95 → 0,75 s, `patrick` 0,34 →
+    0,07 s, soit un facteur 1,7 à 4,9, loin des 10 à 100 espérés : la lecture de
+    l'image et les deux Chamfer de l'étape 5 dominent désormais. Le tri stable a
+    modifié l'ordre des égalités, d'où un nouveau `tests/baseline.txt` (mêmes
+    poids de conflits ; `checker8` et `noise` s'améliorent, `lines_diag` et
+    `patrick` se dégradent de moins d'un point).
 11. **Orientation des TGA** : le lecteur ignore le descripteur de l'entrée, et
     `DumpBuffer` écrit les lignes dans l'ordre du buffer, donc dans celui du fichier
     d'entrée. Il pose pourtant `DESCRIPTOR_H_FLIP = 0x32`, qui active le bit 5
@@ -406,14 +420,14 @@ l'encodeur.
 |---|---|---|---|---|
 | `disk` | 1,08 % | 0,00 % | 0,00 % | 23,35 dB |
 | `flag` | 0,78 % | 0,00 % | 0,00 % | 27,37 dB |
-| `checker8` | 23,80 % | 2,82 % | 0,35 % | 10,00 dB |
+| `checker8` | 22,80 % | 2,63 % | 0,00 % | 10,18 dB |
 | `lines_h` (traits de 1 à 4 px) | 2,63 % | 0,00 % | 0,80 % | 24,11 dB |
-| `lines_diag` | 13,44 % | 0,12 % | 6,03 % | 15,94 dB |
+| `lines_diag` | 12,95 % | 0,12 % | 6,77 % | 15,88 dB |
 | `cross_texel`, `cross_cell` | 0,79 % | 0,01 % | 0,00 % | 27,9 / 29,3 dB |
 | `wheel5` | 3,24 % | 0,09 % | 0,00 % | 22,01 dB |
 | `rings` | 8,94 % | 0,05 % | 0,00 % | 18,13 dB |
-| `noise` | 60,00 % | 0,00 % | 10,85 % | 10,89 dB |
-| `patrick` | 4,53 % | 0,27 % | 1,33 % | 24,18 dB |
+| `noise` | 60,21 % | 0,00 % | 10,21 % | 10,89 dB |
+| `patrick` | 4,53 % | 0,29 % | 1,27 % | 24,07 dB |
 | `patrick_flipped` | 4,54 % | 0,29 % | 1,30 % | 24,11 dB |
 
 Sur `patrick`, par couleur exacte de la source :
@@ -423,10 +437,10 @@ Sur `patrick`, par couleur exacte de la source :
 | noir (0, 0, 0) : fond et traits | 51,8 % | 1,3 % | 0,2 % |
 | rose (252, 136, 111) : corps | 26,8 % | 0,0 % | 0,0 % |
 | vert (178, 219, 31) : short | 5,1 % | 0,2 % | 0,1 % |
-| blanc (255, 255, 255) | 1,7 % | 5,0 % | 0,2 % |
-| violet (115, 82, 163) | 1,5 % | 0,0 % | 0,0 % |
+| blanc (255, 255, 255) | 1,7 % | 5,0 % | 0,3 % |
+| violet (115, 82, 163) | 1,5 % | 0,1 % | 0,0 % |
 | rouge foncé (125, 11, 1) | 0,9 % | 0,0 % | 0,0 % |
-| autres couleurs (pixels de contour) | 12,2 % | 31,2 % | 9,9 % |
+| autres couleurs (pixels de contour) | 12,2 % | 30,9 % | 9,9 % |
 
 Faits mesurés :
 

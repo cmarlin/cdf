@@ -3,110 +3,76 @@
 
 #include "ExtractLayer.hpp"
 
-struct greater_than_key
+namespace
 {
-    inline bool operator() (const std::pair<ClusterId, unsigned>& clusterConflict1, const std::pair<ClusterId, unsigned>& clusterConflict2)
-    {
-		return (clusterConflict1.second > clusterConflict2.second);
-    }
-};
-
-
-static void countConflictsPerLayer(
-	std::vector<unsigned>& _conflictsPerLayer, 
-	const ClusterId _cluster, 
-	const std::vector<std::set<ClusterId>>& _layers, 
-	const std::map<ClusterId, VTCluster>& _clusterGraph)
-{
-	_conflictsPerLayer.assign(_layers.size(), 0);
-
-	std::map<ClusterId, VTCluster>::const_iterator it = _clusterGraph.find(_cluster);
-	assert(it != _clusterGraph.end());
-	const VTCluster& cluster = it->second;
-
-	for(std::map<ClusterId, VTLink>::const_iterator itLink = cluster.m_links.begin(); 
-		itLink!=cluster.m_links.end(); 
-		++itLink)
+	// Index of the layer with the smallest conflict count; the lowest index wins.
+	unsigned leastConflictsLayer(const std::vector<unsigned>& _conflictsPerLayer)
 	{
-		unsigned otherCluster = itLink->first;
+		unsigned best = 0;
+		for(unsigned layer = 1; layer < _conflictsPerLayer.size(); ++layer)
+			if(_conflictsPerLayer[layer] < _conflictsPerLayer[best])
+				best = layer;
+		return best;
+	}
 
-		for(unsigned layerIndex = 0;
-			layerIndex < _layers.size();
-			layerIndex++)
+	// Sums, per layer, the weights of the links joining _cluster to clusters
+	// already placed in that layer.
+	void countConflictsPerLayer(std::vector<unsigned>& _conflictsPerLayer,
+	                            ClusterId _cluster, const std::vector<LayerId>& _layerOf,
+	                            const ClusterGraph& _clusterGraph)
+	{
+		_conflictsPerLayer.assign(_conflictsPerLayer.size(), 0);
+		const std::vector<VTLink>& links = _clusterGraph.links(_cluster);
+		for(size_t i = 0; i < links.size(); ++i)
 		{
-
-			if(_layers[layerIndex].find(otherCluster) != _layers[layerIndex].end())
-			{
-				_conflictsPerLayer[layerIndex] += itLink->second.m_count; 
-				break;
-			}
+			const LayerId layer = _layerOf[links[i].m_to];
+			if(layer != kNoLayer)
+				_conflictsPerLayer[layer] += links[i].m_count;
 		}
 	}
 }
 
-unsigned extractLayers(std::vector<std::set<ClusterId>>& _layers,
-					const int _layerCount,
-					const std::map<ClusterId, VTCluster>& _clusterGraph)
+unsigned extractLayers(std::vector<LayerId>& _layerOf, unsigned _layerCount, const ClusterGraph& _clusterGraph)
 {
-	unsigned remainingConflicts = 0;
-	// find the unassigned cluster with the most possible conflicts
-	std::vector<std::pair<ClusterId, unsigned>> clusterAndSumOfConflicts;
-	clusterAndSumOfConflicts.reserve(_clusterGraph.size());
-	for(std::map<ClusterId, VTCluster>::const_iterator it = _clusterGraph.begin(); it!=_clusterGraph.end(); it++)
+	assert(_layerCount > 0 && _layerCount <= 255);
+	const size_t clusterCount = _clusterGraph.size();
+	_layerOf.assign(clusterCount, kNoLayer);
+
+	// Most constrained clusters first: decreasing total weight of their links.
+	std::vector<ClusterId> order(clusterCount);
+	std::vector<unsigned> weights(clusterCount);
+	for(size_t c = 0; c < clusterCount; ++c)
 	{
-		std::pair<ClusterId, unsigned> clusterWithFullCost;
-		clusterWithFullCost.first = it->first;
-		clusterWithFullCost.second = it->second.SumOfCount();
-		//unsigned conflictCount = it->second.SumOfCount();
-		//unsigned eltCount = it->second.m_count;
-		//unsigned cost = conflictCount + (conflictCount / eltCount) * SHRT_MAX;
-		//clusterWithFullCost.second = cost;
-		clusterAndSumOfConflicts.push_back(clusterWithFullCost);
+		order[c] = (ClusterId)c;
+		weights[c] = _clusterGraph.sumOfWeights(c);
 	}
+	std::stable_sort(order.begin(), order.end(), [&](ClusterId _a, ClusterId _b) { return weights[_a] > weights[_b]; });
 
-	std::sort(clusterAndSumOfConflicts.begin(), clusterAndSumOfConflicts.end(), greater_than_key());
-	// assign clusters to layers with minimum conflicts
-
-	_layers.resize(_layerCount);
-	std::vector<unsigned> layersConflict;
-	//layersConflict.resize(_layers.size());
-	for(std::vector<std::pair<ClusterId, unsigned>>::iterator itCluster = clusterAndSumOfConflicts.begin();
-		itCluster != clusterAndSumOfConflicts.end();
-		itCluster ++)
+	// Place each cluster in the layer where it conflicts the least with the
+	// clusters already placed.
+	unsigned remainingConflicts = 0;
+	std::vector<unsigned> conflictsPerLayer(_layerCount, 0);
+	for(size_t i = 0; i < order.size(); ++i)
 	{
-		ClusterId clusterId = itCluster->first;
-		
-		//layersConflict.clear();
-		countConflictsPerLayer(layersConflict, clusterId, _layers, _clusterGraph);
-		unsigned minConflict = UINT_MAX;
-		int layerWithLeastConflicts = -1;
-		for(unsigned i=0; i<layersConflict.size(); ++i)
-		{
-			if(layersConflict[i]<minConflict)
-			{
-				minConflict = layersConflict[i];
-				layerWithLeastConflicts = i;
-			}
-		}
-		remainingConflicts += minConflict;
-		_layers[layerWithLeastConflicts].insert(clusterId);
+		const ClusterId cluster = order[i];
+		countConflictsPerLayer(conflictsPerLayer, cluster, _layerOf, _clusterGraph);
+		const unsigned layer = leastConflictsLayer(conflictsPerLayer);
+		remainingConflicts += conflictsPerLayer[layer];
+		_layerOf[cluster] = (LayerId)layer;
 	}
 	return remainingConflicts;
 }
 
-// Total weight of the conflicts, each pair of clusters counted once: links are
-// stored in both directions, so only the link from the smaller id is counted.
-unsigned sumOfConflicts(const std::map<ClusterId, VTCluster>& _clusterGraph)
+unsigned sumOfConflicts(const ClusterGraph& _clusterGraph)
 {
+	// Links are stored in both directions: count the link from the smaller id only.
 	unsigned conflictsSum = 0;
-	for(std::map<ClusterId, VTCluster>::const_iterator it = _clusterGraph.begin(); it!=_clusterGraph.end(); it++)
+	for(size_t c = 0; c < _clusterGraph.size(); ++c)
 	{
-		for(std::map<ClusterId, VTLink>::const_iterator itLink = it->second.m_links.begin();
-			itLink != it->second.m_links.end(); ++itLink)
-		{
-			if(itLink->first > it->first)
-				conflictsSum += itLink->second.m_count;
-		}
+		const std::vector<VTLink>& links = _clusterGraph.links((ClusterId)c);
+		for(size_t i = 0; i < links.size(); ++i)
+			if(links[i].m_to > c)
+				conflictsSum += links[i].m_count;
 	}
 	return conflictsSum;
 }

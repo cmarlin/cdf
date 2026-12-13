@@ -3,11 +3,11 @@
 
 #include <stdint.h>
 #include <vector>
-#include <set>
+#include "VTCluster.hpp"
 
 
 bool splitBuffer(std::vector<uint8_t*>& _outColorsRGBA8, 
-				 const std::vector<std::set<unsigned>>& _layers, 
+				 const std::vector<LayerId>& _layerOf, 
 				 const unsigned _widthLR, const unsigned _heightLR,
 				 const std::vector<unsigned>& _clusterIdHR, const uint8_t* _inColorRGBA8HR, const unsigned _widthHR, const unsigned _heightHR);
 

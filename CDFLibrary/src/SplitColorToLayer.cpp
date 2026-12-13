@@ -3,6 +3,7 @@
 #include <assert.h>
 
 #include "SplitColorToLayer.hpp"
+#include "VTCluster.hpp"
 
 
 void diffuseDistances(unsigned _width, unsigned _height, 
@@ -58,8 +59,8 @@ void diffuseDistances(unsigned _width, unsigned _height,
 	}	
 }
 
-void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsigned _heightLR,
-				 const std::set<unsigned>& _layer, 
+static void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsigned _heightLR,
+				const std::vector<LayerId>& _layerOf, const LayerId _layerId,
 				 const std::vector<unsigned>& _clusterIdHR, const uint8_t* _inColorRGBA8HR, const unsigned _widthHR, const unsigned _heightHR)
 {
 	unsigned _stride = _widthHR;
@@ -80,7 +81,7 @@ void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsign
 		{
 			unsigned offset = ((j * _stride) + i);
 			unsigned cluster = _clusterIdHR[offset];
-			if(_layer.find(cluster) != _layer.end())
+			if(_layerOf[cluster] == _layerId)
 			{
 				nearestPixel[j*_widthHR+i] = j*_stride+i;
 				nearestDistance[j*_widthHR+i] = 0;
@@ -178,21 +179,18 @@ void splitBuffer(uint8_t* _outColorsRGBA8, const unsigned _widthLR, const unsign
 }
 
 bool splitBuffer(std::vector<uint8_t*>& _outColorsRGBA8, 
-				 const std::vector<std::set<unsigned>>& _layers, 
-				 const unsigned _widthLR, const unsigned _heightLR,
-				 const std::vector<unsigned>& _clusterIdHR, const uint8_t* _inColorRGBA8HR, const unsigned _widthHR, const unsigned _heightHR)
+				const std::vector<LayerId>& _layerOf, 
+				const unsigned _widthLR, const unsigned _heightLR,
+				const std::vector<unsigned>& _clusterIdHR, const uint8_t* _inColorRGBA8HR, const unsigned _widthHR, const unsigned _heightHR)
 {
-	if(_outColorsRGBA8.size() != _layers.size())
-		return false;
+	if(_outColorsRGBA8.size() > 0xff)
+		return false;	// more layers than a LayerId can index
 
-	for(unsigned layerId = 0; layerId<_layers.size(); layerId++)
+	for(LayerId layerId = 0; layerId<_outColorsRGBA8.size(); layerId++)
 	{
-		const std::set<unsigned>& layer = _layers[layerId];
-		uint8_t* outbuffer = _outColorsRGBA8[layerId];
-
-		splitBuffer(outbuffer, _widthLR, _heightLR,
-			layer,
-			_clusterIdHR, _inColorRGBA8HR, _widthHR, _heightHR);
+		splitBuffer(_outColorsRGBA8[layerId], _widthLR, _heightLR,
+					_layerOf, layerId,
+					_clusterIdHR, _inColorRGBA8HR, _widthHR, _heightHR);
 	}
 	return true;
 }
