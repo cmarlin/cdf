@@ -306,26 +306,28 @@ function makePlane(ctx)
 
     function reshape(gl)
     {
-        // change the size of the canvas's backing store to match the size it is displayed.
+        // The texture is square: the canvas is the largest square that fits in the
+        // window, centred, and its backing store matches its displayed size (times
+        // the device pixel ratio), so the image is never stretched.
         var canvas = document.getElementById('example');
-        if (canvas.clientWidth == canvas.width && canvas.clientHeight == canvas.height)
-            return;
+        var size = Math.max(1, Math.min(window.innerWidth, window.innerHeight));
+        var ratio = window.devicePixelRatio || 1;
+        var pixels = Math.round(size * ratio);
+        if (canvas.style.width != size + 'px')
+        {
+            canvas.style.width = size + 'px';
+            canvas.style.height = size + 'px';
+        }
+        if (canvas.width != pixels || canvas.height != pixels)
+        {
+            canvas.width = pixels;
+            canvas.height = pixels;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
 
-        canvas.width = canvas.clientWidth;
-        canvas.height = canvas.clientHeight;
- 
-        // Set the viewport and projection matrix for the scene
-        gl.viewport(0, 0, canvas.clientWidth, canvas.clientHeight);
-        //gl.viewport(0, 0, canvas.width, canvas.height);
-        //g.perspectiveMatrix = new J3DIMatrix4();
-        //g.perspectiveMatrix.perspective(30, canvas.clientWidth / canvas.clientHeight, 1, 10000);
- 		//void ortho(in float left, in float right,           // multiply the matrix by the passed ortho values on the right
-	    //in float bottom, in float top,
-	    //in float near, in float far);
-        //g.perspectiveMatrix.lookat(0, 0, 7, 0, 0, 0, 0, 1, 0);
-		g.orthoMatrix = new J3DIMatrix4();
-		//var screen_ratio = 10 * canvas.clientWidth / canvas.clientHeight;
-		g.orthoMatrix.ortho(-1, 1, -1, 1, -1, 1);
+        // The quad spans [-1, 1] on both axes of a square viewport: one to one.
+        g.orthoMatrix = new J3DIMatrix4();
+        g.orthoMatrix.ortho(-1, 1, -1, 1, -1, 1);
     }
 
     function drawPicture(gl)
@@ -425,7 +427,7 @@ function makePlane(ctx)
 </div>-->
 <!--<canvas height="657" width="1368" id="example">-->
 
-<canvas  id="example" style="width: inherit">
+<canvas id="example" style="display: block; margin: 0 auto;">
     if you're seeing this your web browser doesn't support the &lt;canvas&gt;&gt; element. ouch!
 </canvas>
 </div>

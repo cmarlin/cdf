@@ -207,9 +207,16 @@ magenta n'apparaît que dans la variante « no AA » du shader, laissée en comm
 
 La bande d'antialiasing est très étroite (125 → 128 sur 255) : en pratique un seuil
 dur avec un léger lissage. Un shader « propre » (via `fwidth`) est évoqué en
-commentaire, non implémenté. La démo retourne les deux coordonnées de texture
-(`1-s, 1-t`) : c'est ce qui compense le descripteur des TGA produits, qui annonce à la
-fois une écriture de haut en bas et de droite à gauche (voir §6.11).
+commentaire, non implémenté.
+
+La démo retourne les deux coordonnées de texture (`1-s, 1-t`) : c'est ce qui
+compense l'orientation des `patrick_star-N.png` du dépôt, produits par l'ancienne
+chaîne (descripteur TGA faux, §6.11). Des textures régénérées par `CDFTester` sont
+déjà dans le bon sens : si on les remplace, il faut retirer ce retournement.
+
+Le canvas est le plus grand carré qui tient dans sa colonne (et dans la fenêtre),
+centré, et sa taille en pixels correspond à sa taille affichée multipliée par le
+rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 
 ---
 

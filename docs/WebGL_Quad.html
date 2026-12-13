@@ -18,16 +18,12 @@ framerate {
   color: white;
 }
 #example {
-  width: 100%;
-  height: 100%;
-  //width: 256px
-  //height: 256px
+  display: block;
+  margin: 0 auto;
+  image-rendering: auto;
 }
 #png_ref {
   width: 33%;
-  //height: 100%;
-  //width: 256px
-  //height: 256px
 }
 #svg_ref {
   width: 33%;
@@ -286,27 +282,29 @@ function makePlane(ctx)
 
     function reshape(gl)
     {
-        // change the size of the canvas's backing store to match the size it is displayed.
+        // The texture is square: the canvas is the largest square that fits in its
+        // column and the window, and its backing store matches its displayed size
+        // (times the device pixel ratio), so the image is never stretched.
         var canvas = document.getElementById('example');
-        //if (canvas.width == canvas.clientWidth && canvas.height == canvas.clientWidth)
-        //    return;
+        var column = canvas.parentNode;
+        var size = Math.max(1, Math.min(column.clientWidth, window.innerHeight - 110));
+        var ratio = window.devicePixelRatio || 1;
+        var pixels = Math.round(size * ratio);
+        if (canvas.style.width != size + 'px')
+        {
+            canvas.style.width = size + 'px';
+            canvas.style.height = size + 'px';
+        }
+        if (canvas.width != pixels || canvas.height != pixels)
+        {
+            canvas.width = pixels;
+            canvas.height = pixels;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
 
-        canvas.width = canvas.clientWidth;
-        canvas.height = canvas.clientWidth;
- 
-        // Set the viewport and projection matrix for the scene
-        //gl.viewport(0, 0, canvas.clientWidth, canvas.clientHeight);
-        gl.viewport(0, 0, canvas.width, canvas.height);
-        //g.perspectiveMatrix = new J3DIMatrix4();
-        //g.perspectiveMatrix.perspective(30, canvas.clientWidth / canvas.clientHeight, 1, 10000);
- 		//void ortho(in float left, in float right,           // multiply the matrix by the passed ortho values on the right
-	    //in float bottom, in float top,
-	    //in float near, in float far);
-        //g.perspectiveMatrix.lookat(0, 0, 7, 0, 0, 0, 0, 1, 0);
-		g.orthoMatrix = new J3DIMatrix4();
-		//var screen_ratio = 10 * canvas.clientWidth / canvas.clientHeight;
-		//g.orthoMatrix.ortho(-1, 1, -1, 1, -1, 1);
-		g.orthoMatrix.ortho(-g.scale, g.scale, -g.scale, g.scale, -1, 1);
+        // The quad spans [-1, 1] on both axes of a square viewport: one to one.
+        g.orthoMatrix = new J3DIMatrix4();
+        g.orthoMatrix.ortho(-g.scale, g.scale, -g.scale, g.scale, -1, 1);
     }
 
     function drawPicture(gl)
@@ -427,11 +425,11 @@ function makePlane(ctx)
 <!--<div class="parent">
 -->
 <table width="100%">
-<tr><td width="33%" height="100%">
+<tr><td width="33%" valign="top">
 <div>3 texture of 256x256x32bits: 768ko Video RAM</div>
 	<!--<canvas width="100%" height="100%" />-->
 <!-- <div height="100%" width="100%" />
- --><canvas id="example" width="100%" height="100%"> <!--class="parent" -->
+ --><canvas id="example"> <!--class="parent" -->
 <!-- <canvas style="width: inherit; height: inherit">
  --><!--   <img src="patrick_star.svg" width="100%" height="100%"/>
  -->    if you're seeing this your web browser doesn't support the &lt;canvas&gt;&gt; element. ouch!
@@ -447,15 +445,15 @@ object-fit: fill
 </td>
 
  <!-- style="display: inline" id="png_ref"-->
-<td width="33%" height="100%">
+<td width="33%" valign="top">
 <div>Single texture of 512x512x24 bits: 768ko Video RAM</div>
 <div class="panzoom">
-  <img src="patrick_star_512.png" width="100%" height="100%"/>
+  <img src="patrick_star_512.png" style="width: 100%; height: auto; display: block;"/>
 </div></td>
-<td width="33%" height="100%">
+<td width="33%" valign="top">
 <div>SVG</div>
 <div class="panzoom" >
-  <img src="patrick_star.svg" style="width:100%"/>
+  <img src="patrick_star.svg" style="width: 100%; height: auto; display: block;"/>
 </div></td>
 </tr>
 
