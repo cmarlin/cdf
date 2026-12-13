@@ -11,10 +11,13 @@ Vocabulaire :
 |---|---|
 | **HR** | image d'entrée, haute résolution (`InputData`) |
 | **LR** | textures de sortie, basse résolution (`OutputData`), `HR / facteur entier f` |
-| **Cluster** | zone connexe (4-connexité) de pixels HR de même pseudo-luminance |
+| **Cluster** | zone connexe (4-connexité) de pixels HR de même couleur (à la tolérance `m_colourTolerance` près) |
+| **Zone** | ce qu'une couche dessine : un cluster, ou un cluster réuni aux pixels antialiasés de son contour (B2) |
+| **Couverture** | part d'un pixel couverte par sa zone (1 pour un pixel de zone, 0,5 à 1 pour un pixel de contour rattaché) |
 | **Couche / layer** | une texture LR ; regroupe un ensemble de clusters |
-| **Conflit** | deux clusters liés (voisins à l'échelle LR) affectés à la même couche |
-| **Distance** | distance de Chamfer (3 axial, 4 diagonal) au plus proche pixel d'une couche |
+| **Conflit** | deux zones qui ont besoin d'un même texel et sont affectées à la même couche : ce texel mélange leurs champs, les pixels des deux zones dans les cellules concernées sont mal décodés (B4) |
+| **Distance** | distance euclidienne exacte (en pixels HR) du centre d'un texel à la frontière d'une couche, positive à l'intérieur (B3) |
+| **Morceau de frontière** | segment unitaire séparant un pixel d'une couche du pixel le plus proche qui n'en fait pas partie, déplacé par la couverture d'un pixel antialiasé (B3) |
 
 ---
 
@@ -46,40 +49,53 @@ Point d'entrée : `EncodeCDF()` dans `CDFLibrary/src/CDFLibrary.cpp`.
 ```
 InputData (RGBA8, W×H)                        OutputData (N × RGBA8, w×h), w = W/f, h = H/f
  │
- ├─1. pseudo-luminance C8      computePseudoLuminosity()   CDFLibrary.cpp
- │     (R + 2G + B) >> 2, puis & 0xFC  →  64 niveaux
- │
- ├─2. clusters                 tagCluster()                FillArea.cpp
- │     composantes 4-connexes de même C8 ; id = ordre de découverte
+ ├─1. clusters                 tagCluster()                FillArea.cpp
+ │     composantes 4-connexes de même couleur (tolérance 0 par défaut) ;
+ │     id = ordre de découverte
  │     → std::vector<ClusterId> (unsigned), taille W×H
  │
- ├─3. graphe de conflits       extractCluster()            ExtractCluster.cpp + VTCluster.hpp
- │     sommet = cluster, arc pondéré = co-présence dans deux tuiles LR voisines
- │     → ClusterGraph (vecteurs indexés par id de cluster)
+ │  ├─2. couverture              extractCoverage()           Coverage.cpp
+ │     pixels de contour (mélange de deux zones voisines) rattachés à la
+ │     zone majoritaire ; → zoneIdHR (zones 0..Z−1) + coverageHR (0..255)
+ ├─3. graphe de conflits       extractCellConflicts()      CellGraph.cpp + VTCluster.hpp
+ │     sommet = zone, arc pondéré = pixels mal décodés si deux zones partageant
+ │     un texel partagent une couche (modèle des cellules, B4)
+ │     → ClusterGraph (vecteurs indexés par id de zone)
  │
  ├─4. affectation aux couches  extractLayers()             ExtractLayer.cpp
- │     glouton : plus gros cluster d'abord, couche avec le moins de conflits
- │     → std::vector<LayerId> layerOf (couche de chaque cluster)
+ │     DSATUR pondéré, puis recherche locale (déplacements et échanges) ;
+ │     conflits de la dernière couche (opaque) coûtés quatre fois moins
+ │     → std::vector<LayerId> layerOf (couche de chaque zone)
  │
  └─5. écriture des couches     splitBuffer()               SplitColorToLayer.cpp
-       pour chaque couche : masque HR → distances → 4 échantillons par texel LR
-       → RGB = couleur du pixel de couche le plus proche, A = distance signée (8 bits)
+       pour chaque couche : masque HR → deux transformées exactes (nearestFeature)
+       → morceau de frontière de chaque pixel → distance exacte au centre du texel
+       → RGB = couleur du pixel de couche le plus proche, A = 128 + pente × distance (8 bits)
 ```
 
 Toutes les structures intermédiaires sont des `std::vector` locaux à `EncodeCDF`.
 Seuls les buffers de sortie appartiennent à l'appelant. La bibliothèque ne fait
 aucune allocation explicite et ne libère rien.
 
-### Étape 1 — pseudo-luminance (`computePseudoLuminosity`)
+### Étape 1 — découpage en clusters (`tagCluster`, `FillArea.cpp`)
 
-`lum = (R + 2G + B) >> 2` (0..255), puis `cluster = lum & 0xFC` : les deux bits de
-poids faible sont jetés, il reste **64 niveaux**. Le canal alpha de l'entrée est
-**ignoré**. D'autres quantisations (16 et 4 niveaux) sont laissées en commentaire.
+Les clusters sont découpés **sur la couleur** (ROADMAP B1) : deux pixels sont
+dans le même cluster si leur couleur ne diffère de celle du pixel germe du
+cluster que d'au plus `m_colourTolerance` sur chaque canal (0 par défaut :
+égalité exacte des couleurs, adaptée aux images à palette). L'ancien découpage
+sur la pseudo-luminance `(R + 2G + B) >> 2` quantifiée à 64 niveaux est
+supprimé : il fusionnait deux couleurs différentes de même luminance (un rouge
+et un vert), dont la frontière n'était plus codée que par l'interpolation des
+couleurs RGB. Le canal alpha de l'entrée reste ignoré.
 
-Conséquence sur la qualité : une image antialiasée porte sur chaque contour une
-rangée de pixels intermédiaires, chacun dans un niveau différent, donc autant de
-clusters d'un seul pixel. Sur `patrick_star_512.png` : **13 556 clusters** pour
-262 144 pixels. Ces micro-clusters sont la principale source de conflits.
+Le remplissage par segments est inchangé (voir étape 2) ; il compare
+désormais les couleurs au germe au lieu de comparer une clé C8.
+
+**Limite** : la tolérance s'apprécie par rapport au germe, pas entre pixels
+voisins (ce n'est pas une relation d'équivalence) : deux pixels proches
+peuvent être dans des clusters différents selon le germe. Avec une tolérance
+nulle, les pixels antialiasés des contours, chacun d'une couleur intermédiaire,
+forment autant de micro-clusters (c'est ce que traite B2).
 
 ### Étape 2 — étiquetage (`tagCluster`, `FillArea.cpp`)
 
@@ -97,87 +113,192 @@ sont en `int` (ils étaient en `short`, limités à 32 767). Les identifiants pr
 sont inchangés : ils dépendent de l'ordre du balayage raster, pas de l'ordre de
 remplissage.
 
-### Étape 3 — graphe de conflits (`extractCluster`, `VTCluster.hpp`)
+### Étape 2 — pixels antialiasés et couverture (`extractCoverage`, `Coverage.cpp`)
 
-Pour chaque paire de tuiles LR adjacentes horizontalement ou verticalement, on
-compare les quatre **coins** de ces deux tuiles, c'est-à-dire des blocs HR de f×f
-pixels (4×4 pour f=4) pris en UL, UR, DL et DR. Quatre comparaisons par tuile :
-UL↔UR, UL↔DL, UL↔DR, DL↔UR. Pour chaque couple `(a, b)` avec `a` présent dans le
-premier bloc, `b` dans le second et `a ≠ b`, `ClusterGraph::addLink` ajoute 1 au poids de l'arc `a→b` et
-symétriquement `b→a`.
+ROADMAP B2. Les pixels intermédiaires d'un contour forment, avec le découpage
+exact, autant de micro-clusters (28 141 clusters sur `patrick_star_512`). Ils
+sont traités comme de la **couverture** :
 
-Un arc existe donc dès que deux clusters partagent un voisinage de texel : c'est
-précisément la condition pour que leurs champs de distance se chevauchent s'ils
-sont dans la même couche. Un cluster isolé dans ses tuiles n'a aucun arc.
+1. Un cluster est **candidat** s'il est plus petit qu'un texel ou s'il n'a aucun
+   pixel intérieur (pas de pixel dont les 4 voisins axiaux sont dans le
+   cluster) : un contour, même long, est fin.
+2. Pour un candidat, on cherche parmi ses voisins (8-connexité) la paire de
+   zones (A, B) qui explique le mieux sa couleur comme un mélange
+   `P = (1−t)·A + t·B` (moindres carrés, résidu maximal par canal). Le candidat
+   est rattaché à A si `t ≤ 0,5`, à B sinon, avec la couverture `255·(1−t)` ou
+   `255·t`, si le résidu est au plus `m_blendTolerance` (12 par défaut).
+3. Les voisins non encore résolus servent d'extrémités : un contour flou est une
+   chaîne de pixels intermédiaires, qui se résout de proche en proche (liste de
+   travail : un candidat est réexaminé quand un voisin est rattaché). Quand
+   tout est rattaché, la position `t` de chaque pixel est recalculée entre les
+   deux zones finales, et le pixel revient à la zone dont il est majoritairement
+   constitué.
+4. Les zones sont numérotées dans l'ordre de découverte de leur cluster racine ;
+   `coverageHR` vaut 255 pour les pixels de zone. Sur `patrick_star_512` :
+   28 141 clusters → 693 zones.
+
+Limites : un trait fin d'une couleur située entre celles de ses deux voisins
+est indistinguable d'un contour antialiasé et est absorbé (erreur de couleur au
+plus `m_blendTolerance`) ; un mélange de trois zones (angle) ou un dégradé
+large laisse des micro-clusters. À cette étape, les pixels rattachés sont
+entièrement dans leur zone : la couverture n'est utilisée qu'à l'étape 5 (B3) ;
+d'ici là, chaque contour est décalé d'au plus un demi-pixel vers l'extérieur.
+
+**Alpha d'entrée** (§6.5) : le canal alpha est une couverture d'une couleur de
+fond uniforme, `m_backgroundColour` (noir par défaut). Si l'image contient un
+pixel non opaque, chaque pixel est composé sur cette couleur avant le
+découpage ; un pixel semi-transparent a alors la couleur d'un mélange et suit le
+traitement ci-dessus. Une image opaque n'est pas modifiée.
+
+### Étape 3 — graphe de conflits (`extractCellConflicts`, `CellGraph.cpp`, `VTCluster.hpp`)
+
+Le graphe suit le modèle des **cellules** du décodeur (ROADMAP G1). Une cellule
+est le carré de pixels HR dont les centres sont compris entre quatre centres de
+texels voisins ; le décodeur ne lit que ces quatre texels pour dessiner un pixel
+(filtrage bilinéaire). Pour f = 4, la cellule d'indice p couvre les pixels
+`4p + 2 … 4p + 5` en x (idem en y) ; les cellules du bord (`p = −1` et
+`p = W_LR − 1`) sont rognées à l'image et lisent deux fois le texel de bord (le
+sampler sature les coordonnées).
+
+- **Texels d'une zone** : une zone présente dans une cellule a besoin des quatre
+  texels de cette cellule, dans sa couche. L'ensemble des
+  texels d'une zone est l'union de ceux des cellules où elle a un pixel (un
+  pixel de contour compte pour sa zone, B2).
+- **Arc** : deux zones sont liées quand leurs ensembles de texels se
+  rencontrent : sur une couche partagée, ce texel mélangerait leurs champs de
+  distance et leurs couleurs. **Poids** : pour chaque cellule, les pixels de
+  chacune de ses zones sont mal décodés si une autre zone ayant besoin d'un des
+  texels de la cellule partage sa couche ; le poids de l'arc est le nombre de
+  ces pixels pour le couple, chaque pixel compté une fois. Les arcs sont
+  symétriques : `addLink(a, b, n)` et `addLink(b, a, n)`.
+- **Zones de même couleur** : elles ne sont pas liées. Sur une couche partagée,
+  leurs champs fusionnent en un seul ensemble de pixels de la même couleur, qui
+  se décode correctement. C'est ce qui permet à un damier de tenir dans deux
+  couches et à une zone coupée en deux par un trait fin de revendiquer les deux
+  côtés.
+- Complexité : O(cellules × f² + Σ texels des zones + arcs) ; les zones d'une
+  cellule et les zones ayant besoin d'un texel sont recueillies avec une marque
+  par zone (O(1) par pixel et par consultation).
 
 Le graphe (`VTCluster.hpp`) est un `std::vector<std::vector<VTLink>>` : une entrée
-par id de cluster, avec la liste de ses arcs triée par voisin. Les ids étant
-consécutifs (0 à C−1, C = id max + 1), un cluster isolé a une entrée vide. Les ids
-distincts d'un bloc de f×f pixels sont collectés en O(1) par pixel à l'aide d'une
-marque par bloc (`_stamp`), au lieu d'un `find` linéaire. Complexité :
-O(tuiles × f² + arcs).
+par id de zone, avec la liste de ses arcs triée par voisin. Les ids étant
+consécutifs (0 à C−1), une zone isolée a une entrée vide.
+
+`ExtractCluster.cpp` (ancien graphe par co-présence dans des blocs de tuiles
+voisines, poids = nombre de cooccurrences) n'est plus appelé par le pipeline ;
+il est conservé pour les tests unitaires §6.1 et §6.7.
 
 ### Étape 4 — affectation aux couches (`extractLayers`, `ExtractLayer.cpp`)
 
-Heuristique gloutonne en deux temps :
+Coloration du graphe de conflits avec N couleurs (les couches), en trois temps
+(ROADMAP B5) :
 
-1. tri (`std::stable_sort`) des clusters par somme des poids de leurs arcs
-   décroissante (`ClusterGraph::sumOfWeights`), à poids égal ordre croissant des ids ;
-2. pour chaque cluster dans cet ordre, choix de la couche qui minimise la somme des
-   poids des arcs le reliant à des clusters **déjà placés** dans cette couche
-   (`countConflictsPerLayer`). En cas d'égalité, la couche d'indice le plus faible.
+1. **DSATUR pondéré.** À chaque étape on place la zone non placée la plus
+   contrainte : celle dont les voisines déjà placées occupent le plus de couches
+   (saturation), puis celle dont les arcs vers des zones placées pèsent le plus
+   lour, puis celle dont le poids total est le plus fort. La zone est placée sur la
+   couche où la somme pondérée de ses conflits est minimale ; en cas d'égalité, la
+   couche d'indice le plus faible. La file à priorité est « paresseuse » (une
+   entrée obsolète est ignorée), le graphe reste petit après B2.
+2. **Recherche locale.** Tant que le coût total baisse (32 passes au plus) : on
+   déplace une zone vers une couche de moindre coût, sinon on l'échange avec une
+   voisine placée sur une autre couche si l'échange baisse le coût. Les échanges
+   sortent des minima locaux du DSATUR (test `testLayerAssignmentMinimisesConflictWeight` :
+   8 au lieu de 20 sur un K4 privé d'un arc).
+3. **Dernière couche à part.** Toujours opaque, elle donne une frontière floue
+   (mélange des deux couleurs) et non un pixel faux quand deux de ses zones se
+   partagent un texel : ses conflits sont coûtés `(_lastLayerDivisor = 4)` fois
+   moins. Les zones en conflit inévitable vont donc s'y rassembler (le fond en
+   premier, puisqu'il touche tout), et les conflits des couches avant, visibles,
+   sont évités en priorité.
 
-La valeur retournée est la somme de ces minima, soit le poids des conflits non
-résolus ; `sumOfConflicts()` fournit le dénominateur affiché par le tester.
-Complexité O(C × N × degré moyen). Aucune optimisation globale (ni recuit ni
-échange) : le résultat dépend de l'ordre de visite, donc de l'ordre des égalités
-du tri (stable depuis la phase 0.3 ; auparavant `std::sort`, dont l'ordre des
-égalités dépendait de l'implémentation de la STL).
+La valeur retournée est le **poids réel** (non divisé) des conflits restants,
+chaque paire comptée une fois ; `sumOfConflicts()` fournit le dénominateur affiché
+par le tester. Le résultat est `layerOf[zone]` (`LayerId`, 8 bits). Coût mesuré
+avec le banc : `noise` ≈ 0,1 s, `patrick` ≈ 0,2 s par encodage.
 
-Le résultat est `layerOf[cluster]` (`LayerId`, 8 bits).
+Variantes mesurées et **écartées** (`cdf_bench`, forte erreur / trous / PSNR sur
+`patrick`) :
 
-### Étape 5 — écriture d'une couche (`splitBuffer`, `SplitColorToLayer.cpp`)
+- sans la remise à quatre de la dernière couche : 3,59 % / 2,38 % / 24,4 dB,
+  contre 3,45 % / 1,85 % / 25,3 dB avec elle ;
+- égalités de coût résolues vers la **dernière** couche (pour y envoyer les
+  grandes zones) : `patrick` 3,26 % / 25,5 dB, mais les traits fins y vont aussi
+  et `lines_diag` passe de 12,6 % / 18,5 dB à 15,6 % / 14,1 dB, `lines_h` de
+  2,3 % à 3,1 % ;
+- **occultation** (point 3 de B5, pixels recouverts par une couche avant opaque
+  « indifférents » pour les couches arrière) : le masque `ignored` de
+  `nearestFeature` est implémenté et testé, mais n'est pas utilisé par le
+  pipeline. Avec les distances exactes de B3, les trous (`alpha < 128` sur toutes
+  les couches) sont invisibles dans le shader (la dernière couche est opaque) :
+  l'occultation ne fait que les supprimer, au prix d'une erreur forte et d'un
+  PSNR dégradés (`patrick` 3,65 % / 0,14 % / 24,75 dB contre 3,45 % / 1,85 % /
+  25,3 dB ; sur les contours fins d'un pixel, la zone qui obtient le pixel est
+  celle qui rend sa couche opaque, pas la plus proche). Il est conservé pour le
+  mode garanti (Phase 2), où un pixel « indifférent » peut servir de marge.
 
-Pour une couche (les clusters dont `layerOf` vaut cet indice) :
+### Étape 5 — écriture d'une couche (`splitBuffer`, `SplitColorToLayer.cpp`, `DistanceField.cpp`)
 
-1. **Masque HR** : `nearestDistance = 0` et `nearestPixel = soi-même` pour les pixels
-   de la couche ; `SHRT_MAX` et `~0` ailleurs.
-2. **Distance extérieure** `d_out` : deux passes de Chamfer 3/4 (`diffuseDistances`),
-   en `int`, avec propagation du pixel source le plus proche (`nearestPixel`).
-3. **Distance intérieure** `d_in` : astuce « signée ». On pose
-   `nearestInsideDistance = -d_out` pour les pixels extérieurs et `SHRT_MAX` pour les
-   pixels intérieurs, puis on relance `diffuseDistances`. Les valeurs négatives se
-   propagent vers l'intérieur et mesurent la profondeur de chaque pixel de la couche.
-4. **Échantillonnage** : pour chaque texel LR (i, j), quatre pixels HR pris au centre
-   de la tuile, aux offsets `f/2` et `(f-1)/2` en x et y : (1,1), (1,2), (2,1),
-   (2,2) pour f=4.
+Pour une couche (les zones dont `layerOf` vaut cet indice), en unités de pixels HR
+(un pixel `p` couvre `[p, p+1)`, son centre est à `p + 0,5` ; le centre du texel
+`(i, j)` est à `((i + 0,5)·f, (j + 0,5)·f)`, c'est-à-dire sur un coin de pixel pour
+`f` pair) :
 
-Pour chaque texel, avec `S = d_out(UL)+d_out(UR)+d_out(DL)+d_out(DR)` :
+1. **Masque HR** : `inside[p]` vaut 1 pour les pixels de la couche, 0 ailleurs. Une
+   couche vide retourne sans toucher au buffer, que l'appelant a initialisé.
+2. **Transformées exactes** (`nearestFeature`, `DistanceField.cpp`) : transformée
+   euclidienne exacte en temps linéaire (algorithme de Felzenszwalb et Huttenlocher,
+   paraboles en une passe par direction) qui propage l'**indice** du pixel
+   fonction le plus proche. Deux transformées par couche : pour chaque pixel
+   intérieur, le pixel extérieur le plus proche (`nearestOutside`) ; pour chaque
+   pixel extérieur, le pixel intérieur le plus proche (`nearestInside`). Pas de
+   fonction (`kNoFeature`) si la couche remplit l'image ou est vide.
+3. **Morceau de frontière de chaque pixel** `p` : le segment de longueur 1
+   centré entre un pixel intérieur `a` et le pixel extérieur `b` le plus proche,
+   orienté de `a` vers `b` (normale `n`). Un pixel intérieur `p` prend
+   `b = nearestOutside[p]` et `a = nearestInside[b]` ; un pixel extérieur prend
+   `a = nearestInside[p]` et `b = nearestOutside[a]`. Le morceau est donc toujours
+   au bord de la couche, et un pixel éloigné du bord désigne le morceau qui se
+   trouve au bord, dans sa direction. Deux pixels pleins le placent à mi-distance
+   (le long de leur arête commune, ou sur leur coin commun pour une paire
+   diagonale) ; un pixel antialiasé (couverture `c`, B2) le place à
+   `(c − 128) / 254` pixel de son centre, vers l'autre côté, ce qui déplace la
+   frontière à l'intérieur du pixel avec une précision inférieure au pixel.
+4. **Distance au centre du texel** : parmi les morceaux des quatre pixels HR dont
+   les centres encadrent le centre du texel (offsets `f/2 − 1` et `f/2` pour
+   `f` pair), distance euclidienne au morceau le plus proche (projection bornée
+   aux extrémités du segment), comptée séparément pour les pixels intérieurs et
+   les pixels extérieurs. Le côté qui donne la distance la plus courte dit de
+   quel côté du bord est le centre ; quand les deux côtés voient le même morceau
+   (bord droit ou coin), la normale du morceau dit le côté, et un centre posé sur
+   le morceau est à distance nulle.
 
 ```
-si S <= 6        (moyenne <= 1,5 unité de Chamfer)  → texel considéré intérieur
-    alpha = 128 + 2 + S_in/4       (S_in = même somme sur d_in)
-sinon            → texel extérieur
-    alpha = 128 + 2 - S/4
-alpha borné à [0, 255]
+alpha = 128 + m_alphaSlope × distance      (distance > 0 à l'intérieur), borné à [0, 255]
 ```
 
-**alpha = 128 est la frontière** ; alpha > 128 = intérieur d'un cluster de la couche,
-alpha < 128 = extérieur. La pente est d'une unité d'alpha par unité de Chamfer de
-la distance moyenne des quatre échantillons, soit 3 unités par pixel HR et 12 par
-texel LR pour f=4.
-Le `+2` décale légèrement la frontière (un texel posé sur le bord sort à 130).
+**alpha = 128 est exactement la frontière** ; la pente par défaut vaut 3 unités
+d'alpha par pixel HR (12 par texel pour `f = 4`), à caler sur la bande
+d'antialiasage du shader (§3). Il n'y a plus de biais `+2` : le `TODO` de
+l'auteur (« avg could be an error ») est traité avec la §6.4.
 
-**RGB** = moyenne des couleurs des quatre pixels `nearestPixel` des quatre
-échantillons, c'est-à-dire de pixels qui **appartiennent** à la couche. La couleur
+**Limite d'échantillonnage** (R1 du ROADMAP, `d ≥ f`) : la distance est mesurée aux
+seuls centres des texels, qui sont des coins de pixel. Une forme plus fine que `f`
+pixels peut ne contenir aucun centre de texel : un trait horizontal d'un pixel ne
+donne au mieux qu'un alpha de 128 sur les texels qui l'encadrent, un trait à 45°
+d'au plus quatre pixels (largeur perpendiculaire 2,83) n'en contient aucun dans la
+phase du corpus. Ces texels sortent à 128 pile, et le filtrage bilinéaire les fait
+tomber sous le seuil dès qu'un texel voisin est plus bas : le décodeur les compte
+comme des trous (§3). L'ancien biais `+2` revendait 0,67 pixel à l'extérieur du
+trait et masquait ce phénomène au prix de traits plus épais que l'original.
+
+**RGB** = moyenne des couleurs des pixels `nearestInside` des quatre pixels
+encadrants, c'est-à-dire de pixels qui **appartiennent** à la couche. La couleur
 n'est donc jamais mélangée avec l'arrière-plan : seul l'alpha encode la couverture.
-Elle peut en revanche mélanger deux clusters différents d'une même couche, si les
-quatre échantillons n'ont pas le même plus proche cluster.
-Un texel éloigné de tout pixel de la couche garde la couleur du pixel de couche le
-plus proche (champ saturé) avec un alpha nul.
-
-Cas particulier : si la couche est vide (`pixelCount == 0`), la fonction retourne
-sans toucher au buffer, que l'appelant doit donc avoir initialisé.
+Elle peut en revanche mélanger deux zones différentes d'une même couche si les
+quatre pixels n'ont pas le même plus proche pixel de couche. Un texel éloigné de
+tout pixel de la couche garde la couleur du pixel de couche le plus proche (champ
+saturé) avec un alpha nul.
 
 ### Contrat de l'API publique (`CDFLibrary.h`)
 
@@ -187,8 +308,14 @@ sans toucher au buffer, que l'appelant doit donc avoir initialisé.
   non nuls.
 - Contrôles **absents** : `m_layer == 0`, dimensions nulles, buffer d'entrée nul
   (`_inputData.m_bufferRGBA8`) et taille des buffers (voir §6).
-- `EncodeConfiguration` ne contient que `m_layer` ; le facteur de réduction est
-  implicite dans les dimensions de `OutputData`.
+- `EncodeConfiguration` contient `m_layer`, `m_colourTolerance` (tolérance de
+  couleur d'un cluster, 0 par défaut, B1), `m_blendTolerance` (résidu maximal d'un
+  pixel de contour, 12 par défaut, B2), `m_backgroundColour` (couleur dont
+  l'alpha d'entrée est une couverture, noir par défaut, B2) et `m_alphaSlope`
+  (pente de l'alpha, en unités d'alpha par pixel HR, 3 par défaut, B3) ; le facteur de
+  réduction est implicite dans les dimensions de `OutputData`.
+- `EncodeEvent_C8` est toujours émis, après le découpage en clusters : la carte de
+  pseudo-luminance qu'il annonçait n'existe plus (B1).
 - `EncodeResult::m_msg` est une chaîne littérale (typée `char*` non const) ou `NULL`.
 - Le callback reçoit `EncodeEvent_C8` et `EncodeEvent_ClusterId` comme simples
   notifications d'avancement ; **aucune donnée n'y est attachée** (voir §5).
@@ -197,26 +324,58 @@ sans toucher au buffer, que l'appelant doit donc avoir initialisé.
 
 ## 3. Décodage côté GPU (démo `docs/WebGL_Quad.html`)
 
-Les N textures sont échantillonnées en filtrage linéaire : c'est l'interpolation de
-l'alpha qui replace la frontière entre les texels. Le shader composite de l'arrière
-vers l'avant :
+Les N textures sont échantillonnées en filtrage linéaire : c'est l'interpolation
+de l'alpha qui replace la frontière entre les texels. Le shader composite de
+l'arrière vers l'avant :
 
 ```glsl
+// bande d'antialiasing d'un pixel de large, centrée sur la frontière (alpha 0.5)
+float layerWeight(float a) {
+    float width = max(max(abs(dFdx(a)), abs(dFdy(a))), 1.0 / 255.0);
+    return clamp((a - (0.5 - 0.5 * width)) / width, 0.0, 1.0);
+}
 vec4 c = vec4(color[N-1].rgb, 1.0);
 for k = N-2 .. 0:
-    w = clamp((color[k].a - 125/255) / (3/255), 0, 1);
-    c = mix(c, vec4(color[k].rgb, 1.0), w);
+    c = mix(c, vec4(color[k].rgb, 1.0), layerWeight(color[k].a));
 ```
+
+**Bande d'antialiasing (ROADMAP B6).** L'alpha est une distance signée
+(128 = frontière, pente connue depuis B3). La largeur de la bande est le gradient
+à l'écran de l'alpha, `max(|dFdx|, |dFdy|)`, donc un pixel de large quel que soit le
+zoom : net quel que soit le zoom, là où l'ancienne bande fixe de 3 pas d'alpha
+(125 → 128) faisait quelques pixels à zoom 1, moins d'un pixel en zoom arrière
+(crénelage) et une large bande floue en zoom avant. `fwidth()`
+proprement dit somme les deux dérivées et surestime le gradient jusqu'à √2 sur les
+arêtes diagonales : mesuré sur le corpus à zoom 1, la somme donne 5,9 % d'erreur
+forte et 21,3 dB sur `checker8` contre 2,9 % et 28,3 dB avec le maximum. Dans une
+zone plate le gradient est nul : la bande se réduit à un pas d'alpha (1/255) et un
+alpha de 128 pèse toujours une moitié. La réplique logicielle du banc
+(`tests/Decoder.cpp`) calcule les mêmes dérivées par différences avant entre
+pixels voisins et reste synchronisée avec le shader (test
+`testDecoderBandFollowsTheGradient`).
 
 Une couche dont l'alpha est sous le seuil est transparente et laisse voir la couche
 en dessous : c'est l'effet « cascade ». La dernière couche est toujours affichée en
 opaque, quel que soit son alpha : un pixel qu'aucune couche ne couvre (un « trou »
-d'encodage) prend donc la couleur RGB de la dernière couche, sans signal visuel. Le
-magenta n'apparaît que dans la variante « no AA » du shader, laissée en commentaire.
+d'encodage, alpha < 128 partout) prend la couleur RGB de la dernière couche. La
+case à cocher « Pixels without layer in magenta » (`uniform u_showHoles`) les
+affiche en magenta, pour le diagnostic ; le banc les compte comme « sans couche ».
 
-La bande d'antialiasing est très étroite (125 → 128 sur 255) : en pratique un seuil
-dur avec un léger lissage. Un shader « propre » (via `fwidth`) est évoqué en
-commentaire, non implémenté.
+Le shader a besoin de l'extension `OES_standard_derivatives` (WebGL 1) : la page
+la demande après la création du contexte et affiche un message si elle est
+absente. **Vérifié uniquement par la réplique logicielle** : le shader n'a pas été
+compilé ni affiché dans un navigateur lors de cette modification.
+
+**Limite mesurée.** Une zone plus fine qu'un texel (trait de un à quatre pixels
+en diagonale) n'atteint jamais un alpha de 128 sur sa propre couche : son centre
+est à moins d'un demi-pixel de ses deux bords. L'ancienne bande, placée en
+dessous du seuil, dessinait ces texels en plein ; la bande centrée leur donne un
+poids d'une moitié et les traits fins de `lines_diag` passent du noir au gris
+(56 % → 96 % des pixels noirs du trait en erreur forte, 18,5 → 14,5 dB). C'est
+une limite de l'encodeur (ROADMAP R1 : l'alpha d'un trait fin devrait traduire
+sa couverture, non sa distance aux bords), que le décodeur ne peut pas corriger :
+il ne distingue pas « frontière au centre du texel » de « trait fin couvrant le
+centre ».
 
 La démo retourne les deux coordonnées de texture (`1-s, 1-t`) : c'est ce qui
 compense l'orientation des `patrick_star-N.png` du dépôt, produits par l'ancienne
@@ -232,8 +391,8 @@ rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 ## 4. Chaîne de build
 
 Deux chaînes de build coexistent, avec la même liste de sources pour la bibliothèque
-(`CDFLibrary.cpp`, `ExtractCluster.cpp`, `ExtractLayer.cpp`, `FillArea.cpp`,
-`SplitColorToLayer.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
+(`CDFLibrary.cpp`, `Coverage.cpp`, `DistanceField.cpp`, `ExtractCluster.cpp`,
+`ExtractLayer.cpp`, `FillArea.cpp`, `SplitColorToLayer.cpp`, `CellGraph.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
 
 **CMake (Linux, macOS, Windows)** :
 
@@ -355,8 +514,9 @@ ils ont été retirés du dépôt, l'historique git les conserve.
 
 Cette liste décrit le code d'origine. Les points **1, 2, 3, 7, 8, 9, 11 et 12 sont
 corrigés** (ROADMAP 0.2), le point **10** également (ROADMAP 0.3) : chaque correction a son test dans `tests/unit_tests.cpp`
-(`ctest`, `cdf_unit_tests`, `cdf_tester_*`). Les points 4, 5, 6 et 10 restent ouverts
-et sont traités par la ROADMAP (B3, B2, B2).
+(`ctest`, `cdf_unit_tests`, `cdf_tester_*`). Les points **4, 5 et 6 sont traités**
+par la phase 1 (B3, B2, B2) ; le point 4 laisse une contre-partie mesurée, les
+zones plus fines qu'un texel (Étape 5 et §3).
 
 1. **Facteur non carré** : dans `extractCluster`, les deux facteurs sont inversés.
    L'offset vertical vaut `j*_inWidth*widthRatio` au lieu de `heightRatio`, et
@@ -372,10 +532,21 @@ et sont traités par la ROADMAP (B3, B2, B2).
    (alpha 128) se place donc environ un demi-pixel HR à l'intérieur du trait, et le
    `+2` ajoute un léger biais dans le même sens. Un `TODO` de l'auteur signale déjà
    ce point (« avg could be an error »).
+   **Traité (B3)** : distance euclidienne exacte au centre du texel, frontière
+   placée par la couverture (Étape 5), `+2` supprimé. Contre-partie mesurée : les
+   texels d'une forme plus fine que `f` ne sont plus revendiqués par le biais, le
+   taux de trous du corpus monte (Mesure sur le corpus).
 5. **Alpha d'entrée ignoré** : l'antialiasing de l'image source n'est pas exploité
    (il engendre des micro-clusters) et la transparence n'est pas gérée.
+   **Traité (B2)** : l'alpha est une couverture de `m_backgroundColour`, les
+   pixels sont composés sur cette couleur avant le découpage, et les pixels
+   intermédiaires (antialiasés ou semi-transparents) sont rattachés à leur zone
+   majoritaire avec une couverture (`testInputAlphaIsCoverage`).
 6. **Micro-clusters** : aucun filtre ne fusionne les clusters plus petits qu'une
    tuile ; ils génèrent des conflits artificiels et encombrent le graphe.
+   **Traité (B2)** : les pixels de contour sont rattachés à leur zone
+   (`extractCoverage`) ; sur `patrick`, 28 141 clusters deviennent 693 zones
+   (`testAntialiasedPixelsAsCoverage`).
 7. **Bords de l'image** : `extractCluster` parcourt les tuiles (i, j) avec
    i < w-1 et j < h-1. La dernière rangée et la dernière colonne de tuiles sont bien
    lues, en tant que DL, UR ou DR, mais deux adjacences n'y sont jamais comparées :
@@ -425,47 +596,59 @@ l'encodeur.
 
 | Cas | Forte erreur | Hors bande | Sans couche | PSNR |
 |---|---|---|---|---|
-| `disk` | 1,08 % | 0,00 % | 0,00 % | 23,35 dB |
-| `flag` | 0,78 % | 0,00 % | 0,00 % | 27,37 dB |
-| `checker8` | 22,80 % | 2,63 % | 0,00 % | 10,18 dB |
-| `lines_h` (traits de 1 à 4 px) | 2,63 % | 0,00 % | 0,80 % | 24,11 dB |
-| `lines_diag` | 12,95 % | 0,12 % | 6,77 % | 15,88 dB |
-| `cross_texel`, `cross_cell` | 0,79 % | 0,01 % | 0,00 % | 27,9 / 29,3 dB |
-| `wheel5` | 3,24 % | 0,09 % | 0,00 % | 22,01 dB |
-| `rings` | 8,94 % | 0,05 % | 0,00 % | 18,13 dB |
-| `two_colours` (bande diagonale de 24 px) | 1,57 % | 0,03 % | 0,15 % | 26,58 dB |
-| `thick_strokes` (visage, traits de 10 à 12 px) | 3,24 % | 0,10 % | 0,47 % | 25,90 dB |
-| `gradient_linear`, `gradient_radial` (hors contrat) | 0,00 % | 0,00 % | 0,00 % / 1,39 % | 48,1 / 48,9 dB |
-| `noise` | 60,21 % | 0,00 % | 10,21 % | 10,89 dB |
-| `patrick` | 4,53 % | 0,29 % | 1,27 % | 24,07 dB |
-| `patrick_flipped` | 4,54 % | 0,29 % | 1,30 % | 24,11 dB |
-
+| `disk` | 0,29 % | 0,00 % | 0,00 % | 31,16 dB |
+| `flag` | 0,00 % | 0,00 % | 0,00 % | > 99 dB |
+| `checker8` | 2,93 % | 0,00 % | 0,00 % | 28,33 dB |
+| `lines_h` | 1,56 % | 0,00 % | 0,00 % | 25,02 dB |
+| `lines_diag` | 15,14 % | 0,00 % | 0,00 % | 14,48 dB |
+| `cross_texel, cross_cell` | 0,01 % | 0,00 % | 0,00 % | 53,0 / 52,4 dB |
+| `same_luma` (trois bandes de même luminance) | 0,00 % | 0,00 % | 0,00 % | > 99 dB |
+| `two_colours` (bande diagonale de 24 px) | 0,36 % | 0,00 % | 0,00 % | 31,62 dB |
+| `thick_strokes` (visage, traits de 10 à 12 px) | 0,42 % | 0,00 % | 0,29 % | 33,63 dB |
+| `gradient_linear`, `gradient_radial` (hors contrat) | 0,00 % | 0,00 % | 33,6 % / 9,1 % | 52,0 / 50,0 dB |
+| `wheel5` | 1,18 % | 0,00 % | 0,00 % | 28,43 dB |
+| `rings` | 4,68 % | 0,00 % | 0,00 % | 24,99 dB |
+| `noise` | 59,37 % | 0,00 % | 15,81 % | 10,01 dB |
+| `patrick` | 3,16 % | 0,19 % | 1,85 % | 24,68 dB |
+| `patrick_flipped` | 2,80 % | 0,14 % | 1,78 % | 25,08 dB |
 Sur `patrick`, par couleur exacte de la source :
 
 | Couleur de référence | Surface | Forte erreur | Dont sans couche |
 |---|---|---|---|
-| noir (0, 0, 0) : fond et traits | 51,8 % | 1,3 % | 0,2 % |
+| noir (0, 0, 0) : fond et traits | 51,8 % | 0,9 % | 0,3 % |
 | rose (252, 136, 111) : corps | 26,8 % | 0,0 % | 0,0 % |
-| vert (178, 219, 31) : short | 5,1 % | 0,2 % | 0,1 % |
-| blanc (255, 255, 255) | 1,7 % | 5,0 % | 0,3 % |
-| violet (115, 82, 163) | 1,5 % | 0,1 % | 0,0 % |
+| vert (178, 219, 31) : short | 5,1 % | 0,1 % | 0,1 % |
+| blanc (255, 255, 255) | 1,7 % | 1,6 % | 0,2 % |
+| violet (115, 82, 163) | 1,5 % | 0,0 % | 0,0 % |
 | rouge foncé (125, 11, 1) | 0,9 % | 0,0 % | 0,0 % |
-| autres couleurs (pixels de contour) | 12,2 % | 30,9 % | 9,9 % |
-
+| autres couleurs (pixels de contour) | 12,2 % | 21,7 % | 13,8 % |
 Faits mesurés :
 
 - Les dégradés ne produisent aucune erreur forte : l'interpolation bilinéaire des
-  couleurs reproduit un dégradé, seuls les bords des zones posent problème.
+  couleurs reproduit un dégradé. En revanche la mesure « sans couche » y est élevée
+  (33,6 % pour le dégradé linéaire) : sans zone de couleur constante, l'encodeur ne
+  trouve pas de propriétaire stable pour les texels, même si le résultat visuel est
+  correct. Les dégradés restent hors contrat.
 
-- Les zones de couleur unie sont reproduites à moins de 0,2 % près ; l'essentiel
-  des erreurs de `patrick` (31 %) se trouve sur les 12 % de pixels qui n'ont pas la
-  couleur d'une zone, c'est-à-dire les pixels intermédiaires des contours. Le
-  décodage à seuil dur ne peut pas les reproduire : leur couleur est un mélange.
+- Les zones de couleur unie sont reproduites à moins de 0,2 % près (1,6 % pour
+  le blanc, qui n'occupe que des traits fins) ; l'essentiel des erreurs de
+  `patrick` se trouve sur les 12 % de pixels qui n'ont pas la couleur d'une zone,
+  c'est-à-dire les pixels intermédiaires des contours (21,7 % d'erreur forte
+  contre 30,9 % avant la phase 1). Le décodage à seuil dur ne pouvait pas les
+  reproduire : leur couleur est un mélange, que la bande d'antialiasing centrée
+  (B6) restitue en partie.
 - La mesure « hors bande » sous-estime l'erreur des traits fins : un trait de un à
   quatre pixels est entièrement dans la bande, puisque chacun de ses pixels touche
-  une autre couleur. Sur `lines_h`, 57 % des pixels noirs du trait sont en erreur
-  alors que la mesure hors bande vaut 0 %.
+  une autre couleur. Sur `lines_h`, 40 % des pixels noirs du trait sont en erreur
+  forte alors que la mesure hors bande vaut 0 % ; sur `lines_diag` (traits à 45°,
+  plus fins que le texel en travers), 96 %.
 - L'orientation de lecture change le résultat (`patrick` et `patrick_flipped`) :
-  l'affectation gloutonne dépend de l'ordre de découverte des clusters.
-- Le damier de deux texels et le bruit sont hors de portée du mode actuel, comme
-  prévu par la ROADMAP (contrat R1 et R2).
+  l'affectation aux couches dépend de l'ordre de découverte des zones et du graphe
+  de conflits, qui dépend de l'ordre de parcours des cellules.
+- Le damier de deux texels est maintenant reproduit (2,9 %, 28,3 dB : ses texels
+  sont partagés entre deux zones et la bande centrée en fait un mélange). Le bruit
+  reste hors de portée du mode actuel, comme prévu par la ROADMAP (contrat R2).
+- Chiffres de départ (avant la phase 1, master 4e1deaa) pour comparaison : forte
+  erreur / PSNR : `disk` 1,08 % / 23,35 dB, `checker8` 22,80 % / 10,18 dB,
+  `lines_h` 2,63 % / 24,11 dB, `lines_diag` 12,95 % / 15,88 dB, `rings` 8,94 % /
+  18,13 dB, `noise` 60,21 % / 10,89 dB, `patrick` 4,53 % / 24,07 dB.

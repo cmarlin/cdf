@@ -1,6 +1,7 @@
 #include "Decoder.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -37,9 +38,11 @@ void decodeLayers(const std::vector<const uint8_t*>& _layers,
 	for(unsigned y = 0; y < _height; ++y)
 	{
 		const float v = (y + 0.5f) * _texHeight / _height - 0.5f;
+		const float dv = (float)_texHeight / _height;
 		for(unsigned x = 0; x < _width; ++x)
 		{
 			const float u = (x + 0.5f) * _texWidth / _width - 0.5f;
+			const float du = (float)_texWidth / _width;
 			const uint8_t* last = _layers[layerCount - 1];
 			float r = sampleChannel(last, _texWidth, _texHeight, u, v, 0);
 			float g = sampleChannel(last, _texWidth, _texHeight, u, v, 1);
@@ -49,7 +52,15 @@ void decodeLayers(const std::vector<const uint8_t*>& _layers,
 			{
 				const uint8_t* layer = _layers[i];
 				const float alpha = sampleChannel(layer, _texWidth, _texHeight, u, v, 3);
-				const float weight = std::min(std::max((alpha - 125.0f) / 3.0f, 0.0f), 1.0f);
+				// Replica of layerWeight() in the shader (ROADMAP B6): the
+				// antialiasing band is one pixel wide, centred on the boundary
+				// (alpha 128). Its width is the screen gradient of the alpha,
+				// max(|dFdx|, |dFdy|) estimated with forward differences on the
+				// neighbouring pixels; in a flat area the width is one alpha step.
+				const float dx = std::fabs(sampleChannel(layer, _texWidth, _texHeight, u + du, v, 3) - alpha);
+				const float dy = std::fabs(sampleChannel(layer, _texWidth, _texHeight, u, v + dv, 3) - alpha);
+				const float width = std::max(std::max(dx, dy), 1.0f);
+				const float weight = std::min(std::max((alpha - (128.0f - 0.5f * width)) / width, 0.0f), 1.0f);
 				r = r * (1.0f - weight) + sampleChannel(layer, _texWidth, _texHeight, u, v, 0) * weight;
 				g = g * (1.0f - weight) + sampleChannel(layer, _texWidth, _texHeight, u, v, 1) * weight;
 				b = b * (1.0f - weight) + sampleChannel(layer, _texWidth, _texHeight, u, v, 2) * weight;

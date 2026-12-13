@@ -12,6 +12,8 @@ add_library(CDFLibrary STATIC
 	CDFLibrary/src/CDFLibrary.cpp
 	CDFLibrary/src/ExtractCluster.cpp
 	CDFLibrary/src/ExtractLayer.cpp
+	CDFLibrary/src/Coverage.cpp
+	CDFLibrary/src/DistanceField.cpp CDFLibrary/src/CellGraph.cpp
 	CDFLibrary/src/FillArea.cpp
 	CDFLibrary/src/SplitColorToLayer.cpp
 )
@@ -45,6 +47,7 @@ if(BUILD_TESTING)
 	if(CDF_BUILD_TESTER)
 		add_executable(cdf_tests
 			tests/unit_tests.cpp
+			tests/Decoder.cpp
 			tests/Image.cpp
 			CDFTester/DumpBuffer.cpp
 			tests/PNG.cpp

@@ -3,39 +3,11 @@
 #include "../CDFLibrary.h"
 
 #include "VTCluster.hpp"
-#include "ExtractCluster.hpp"
+#include "CellGraph.hpp"
 #include "FillArea.hpp"
 #include "SplitColorToLayer.hpp"
 #include "ExtractLayer.hpp"
-
-
-
-void computePseudoLuminosity(uint8_t* _outC8, const uint8_t* _inRGBA8888, const int _width, const int _height)
-{
-	for(int j=0; j<_height; ++j)
-	{
-		for(int i=0; i<_width; ++i)
-		{
-			int offset = (j*_width+i);
-			int inOffset = offset*4;
-			// pseudo luminosity computing (R+2G+B)/4
-			int lum = (_inRGBA8888[inOffset+0] + (_inRGBA8888[inOffset+1]<<1) + _inRGBA8888[inOffset+2]) >> 2;
-			int outOffset = offset;
-
-			// keep 6 bits => 64 levels
-			int cluster = lum & 0xfc;
-
-			// keep 4 bits => 16 luminosity levels
-			//int cluster = ((lum>>4)<<4)|(lum>>4);
-
-			// keep 2 bits => 4 luminosity levels for cluster
-			//int cluster = (lum>>6); 
-			//cluster = (cluster<<6) | (cluster<<4) | (cluster<<2) | cluster;
-
-			_outC8[outOffset] = cluster;
-		}
-	}
-}
+#include "Coverage.hpp"
 
 
 void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
@@ -97,27 +69,58 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 
 	unsigned widthHR = _inputData.m_width;
 	unsigned heightHR = _inputData.m_height;
-	uint8_t* inDataHR = _inputData.m_bufferRGBA8;
+	uint8_t* inDataHR = _inputData.m_bufferRGBA8;   // composited over the background when the input has alpha
 
-	std::vector<uint8_t> stepLumHR(widthHR * heightHR);
-	printf("compute lum (c8)...\n");
-	computePseudoLuminosity(stepLumHR.data(), inDataHR, widthHR, heightHR);
-	printf("compute lum (c8) done\n");
+	// The input alpha is a coverage of the background colour: the pixels are
+	// composited over it, so that a semi transparent pixel gets the colour of
+	// a blend, handled like an antialiased contour pixel. Opaque images are
+	// left as they are.
+	std::vector<uint8_t> compositedHR;
+	{
+		bool transparent = false;
+		for(size_t i = 3; i < (size_t)widthHR * heightHR * 4; i += 4)
+			if(inDataHR[i] != 0xff)
+			{
+				transparent = true;
+				break;
+			}
+		if(transparent)
+		{
+			compositedHR.assign(inDataHR, inDataHR + (size_t)widthHR * heightHR * 4);
+			for(size_t i = 0; i < compositedHR.size(); i += 4)
+			{
+				const unsigned alpha = compositedHR[i + 3];
+				for(int c = 0; c < 3; ++c)
+					compositedHR[i + c] = (uint8_t)((compositedHR[i + c] * alpha + _config.m_backgroundColour[c] * (255 - alpha) + 127) / 255);
+				compositedHR[i + 3] = 0xff;
+			}
+			inDataHR = compositedHR.data();
+		}
+	}
+
+	// The zones are split on the colour (exact, or within the tolerance), so
+	// that two colours of equal luminance keep a boundary of their own.
+	printf("compute ids...\n");
+	std::vector<ClusterId> clusterIdHR(widthHR * heightHR);
+	unsigned clusterCount = tagCluster(clusterIdHR.data(), inDataHR, widthHR, heightHR, _config.m_colourTolerance);
+	printf("compute ids done\n");
+	printf("found %d distinct ids\n", clusterCount);
+	printf("extract coverage...\n");
+	std::vector<uint8_t> coverageHR;
+	clusterCount = extractCoverage(clusterIdHR, coverageHR, inDataHR, widthHR, heightHR,
+	                               widthFactor * heightFactor, _config.m_blendTolerance);
+	printf("extract coverage done\n");
+	printf("found %d zones\n", clusterCount);
 	if(_callback!=NULL)
 	{
+		// Kept for API compatibility: the event used to signal the pseudo
+		// luminance map (C8), which the colour split no longer computes.
 		printf("save lum (c8)...\n");
 		EncodeEvent event;
 		event.m_event = EncodeEvent::EncodeEvent_C8;
 		_callback(event, _cbUserData);
-		//dumpBufferUB("out-c8.tga", stepLumHR.data(), widthHR, heightHR);
 		printf("save lum (c8) done\n");
 	}
-	
-	printf("compute ids...\n");
-	std::vector<ClusterId> clusterIdHR(widthHR * heightHR);
-	unsigned clusterCount = tagCluster(clusterIdHR.data(), stepLumHR.data(), widthHR, heightHR);
-	printf("compute ids done\n");
-	printf("found %d distinct ids\n", clusterCount);
 	if(_callback!=NULL)
 	{
 		printf("save ids...\n");
@@ -152,7 +155,7 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 
 	printf("extract clusters...\n");
 	ClusterGraph clusterGraph;
-	extractCluster(clusterGraph, widthLR, heightLR, clusterIdHR, widthHR, heightHR);
+	extractCellConflicts(clusterGraph, widthLR, heightLR, clusterIdHR, inDataHR, widthHR, heightHR);
 	// A cluster without any neighbour (isolated tile, single texel output, uniform
 	// image) has no link: the graph still holds a node for it, so that it gets a layer.
 	printf("extract clusters done\n");
@@ -173,9 +176,9 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 		buffers[i] = _outputData.m_bufferRGBA8[i];
 	}
 
-	splitBuffer(buffers, layerOf, 
+	splitBuffer(buffers, layerOf,
 		widthLR, heightLR,
-		clusterIdHR, inDataHR, widthHR, heightHR);
+		clusterIdHR, coverageHR, inDataHR, widthHR, heightHR, _config.m_alphaSlope);
 	printf("split colors to buffers done\n");
 	
 	_result.m_status = EncodeResult::EncodeStatus_Success;

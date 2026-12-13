@@ -1,113 +1,120 @@
 # cdf_bench baseline: hash of the encoded layers, then the metrics
 [disk] f=4 N=3
-hash 9a959e2cfbbba083
-strong 1.0803
+hash 0dcfe76015c466e3
+strong 0.2930
 strongNoBand 0.0000
-weak 0.1221
+weak 0.2014
 holes 0.0000
-psnr 23.3473
+psnr 31.1558
 [flag] f=4 N=3
-hash 64ff6067c6292d83
-strong 0.7812
+hash d0fe556742ce5383
+strong 0.0000
 strongNoBand 0.0000
 weak 0.0000
 holes 0.0000
-psnr 27.3661
+psnr 99.0000
+[same_luma] f=4 N=3
+hash 92ef9c294d952d83
+strong 0.0000
+strongNoBand 0.0000
+weak 0.0000
+holes 0.0000
+psnr 99.0000
 [checker8] f=4 N=3
-hash 71842ad507751ae3
-strong 22.7982
-strongNoBand 2.6331
+hash 06be1e3d7e253cc3
+strong 2.9327
+strongNoBand 0.0000
 weak 0.0000
 holes 0.0000
-psnr 10.1816
+psnr 28.3286
 [lines_h] f=4 N=3
-hash ecc6a19963e2f4a0
-strong 2.6337
+hash afa60dbe7d3aa537
+strong 1.5625
 strongNoBand 0.0000
-weak 0.2151
-holes 0.7996
-psnr 24.1125
-[lines_diag] f=4 N=3
-hash 60fda87b773f9604
-strong 12.9456
-strongNoBand 0.1204
-weak 3.6652
-holes 6.7657
-psnr 15.8785
-[cross_texel] f=4 N=3
-hash cde44e4fc88f27f9
-strong 0.7935
-strongNoBand 0.0109
-weak 0.0198
+weak 0.0305
 holes 0.0000
-psnr 27.8594
-[cross_cell] f=4 N=3
-hash 5a345df5e208f73f
-strong 0.7858
-strongNoBand 0.0031
+psnr 25.0159
+[lines_diag] f=4 N=3
+hash 03077bd0a10a44ed
+strong 15.1398
+strongNoBand 0.0000
+weak 0.5936
+holes 0.0000
+psnr 14.4844
+[cross_texel] f=4 N=3
+hash 03aa01e7a22d1868
+strong 0.0107
+strongNoBand 0.0016
 weak 0.0153
 holes 0.0000
-psnr 29.2835
+psnr 53.0134
+[cross_cell] f=4 N=3
+hash 44e04e4398c603f3
+strong 0.0092
+strongNoBand 0.0000
+weak 0.0168
+holes 0.0031
+psnr 52.3628
 [wheel5] f=4 N=3
-hash 4524a00512829b0b
-strong 3.2410
-strongNoBand 0.0858
-weak 0.6592
+hash 0f94947b849854ef
+strong 1.1841
+strongNoBand 0.0000
+weak 0.6424
 holes 0.0000
-psnr 22.0126
+psnr 28.4271
 [rings] f=4 N=3
-hash 6c70068410c23403
-strong 8.9417
-strongNoBand 0.0465
-weak 1.5503
+hash 780bff7e1fcfa123
+strong 4.6753
+strongNoBand 0.0000
+weak 1.4832
 holes 0.0000
-psnr 18.1273
+psnr 24.9881
 [two_colours] f=4 N=3
-hash 1c2f590cc9e7275c
-strong 1.5717
-strongNoBand 0.0333
-weak 1.3367
-holes 0.1480
-psnr 26.5762
-[thick_strokes] f=4 N=3
-hash 2c8598027e3cd085
-strong 3.2379
-strongNoBand 0.0983
-weak 3.1952
-holes 0.4730
-psnr 25.8993
-[gradient_linear] f=4 N=3
-hash 4d715f5a56177d83
-strong 0.0000
+hash 16b7c2a90112a7b8
+strong 0.3555
 strongNoBand 0.0000
-weak 0.0000
+weak 1.9409
 holes 0.0000
-psnr 48.1308
-[gradient_radial] f=4 N=3
-hash e12959ee52c81db3
+psnr 31.6216
+[thick_strokes] f=4 N=3
+hash 2af97ecabc06fa94
+strong 0.4181
+strongNoBand 0.0000
+weak 3.5080
+holes 0.2899
+psnr 33.6344
+[gradient_linear] f=4 N=3
+hash adcbcaeda7697083
 strong 0.0000
 strongNoBand 0.0000
 weak 0.0000
-holes 1.3916
-psnr 48.9146
-[noise] f=4 N=3
-hash 554250ebb31e0d23
-strong 60.2051
+holes 33.5938
+psnr 52.0429
+[gradient_radial] f=4 N=3
+hash 9e6bda0b99e5135c
+strong 0.0000
 strongNoBand 0.0000
-weak 26.5930
-holes 10.2051
-psnr 10.8900
+weak 0.0000
+holes 9.0454
+psnr 50.0315
+[noise] f=4 N=3
+hash 87b4b6b31ed7616d
+strong 59.3689
+strongNoBand 0.0000
+weak 27.0691
+holes 15.8142
+psnr 10.0089
 [patrick] f=4 N=3
-hash 5bfcac8409721d12
-strong 4.5300
-strongNoBand 0.2922
-weak 4.9904
-holes 1.2749
-psnr 24.0671
+hash 1a0a43a2e88e5308
+strong 3.1643
+strongNoBand 0.1916
+weak 4.5338
+holes 1.8490
+psnr 24.6802
 [patrick_flipped] f=4 N=3
-hash 64349484aed85094
-strong 4.5559
-strongNoBand 0.2905
-weak 4.9759
-holes 1.2962
-psnr 24.1096
+hash 402f63b80437aa83
+strong 2.7981
+strongNoBand 0.1427
+weak 4.4373
+holes 1.7845
+psnr 25.0832

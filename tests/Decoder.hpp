@@ -17,7 +17,9 @@ struct Decoded
 
 // Software replica of the WebGL demo shader (docs/WebGL_Quad.html):
 // bilinear filtering with clamp to edge, back to front composition,
-// weight = clamp((alpha - 125) / 3, 0, 1), last layer always opaque.
+// antialiasing band one pixel wide centred on the alpha threshold 128
+// (width = max(|dFdx|, |dFdy|) of the alpha, forward differences), last layer
+// always opaque. hole = 1 where no layer reaches the threshold.
 // The layers are RGBA8 buffers of texWidth x texHeight texels, row 0 being the
 // top row of the image, as produced by EncodeCDF.
 void decodeLayers(const std::vector<const uint8_t*>& _layers,
