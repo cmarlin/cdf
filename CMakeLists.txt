@@ -14,6 +14,7 @@ add_library(CDFLibrary STATIC
 	CDFLibrary/src/ExtractLayer.cpp
 	CDFLibrary/src/FillArea.cpp
 	CDFLibrary/src/SplitColorToLayer.cpp
+	CDFLibrary/src/Verify.cpp
 )
 target_include_directories(CDFLibrary PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/CDFLibrary)
 
@@ -56,4 +57,15 @@ if(BUILD_TESTING)
 		add_test(NAME cdf_tester_missing_file COMMAND CDFTester ${CMAKE_CURRENT_BINARY_DIR}/does_not_exist.tga)
 		set_tests_properties(cdf_tester_missing_file PROPERTIES PASS_REGULAR_EXPRESSION "cannot open")
 	endif()
+
+	# Contract verifier of the guaranteed mode (ROADMAP G3).
+	add_executable(cdf_verify
+		tools/cdf_verify.cpp
+		CDFTester/DumpBuffer.cpp
+	)
+	target_link_libraries(cdf_verify PRIVATE CDFLibrary)
+	target_include_directories(cdf_verify PRIVATE
+		${CMAKE_CURRENT_SOURCE_DIR}/CDFLibrary/src ${CMAKE_CURRENT_SOURCE_DIR}/CDFTester)
+	add_test(NAME cdf_verify_patrick COMMAND cdf_verify ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/patrick_star_512.tga --d 5.66 --map patrick_violations.tga)
+	set_tests_properties(cdf_verify_patrick PROPERTIES PASS_REGULAR_EXPRESSION "contract violated")
 endif()

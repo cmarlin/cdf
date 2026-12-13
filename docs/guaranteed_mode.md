@@ -219,27 +219,55 @@ sur la géométrie des zones, indépendamment de toute affectation.
 **Définition (continue).** La zone `Z` respecte R1 pour le diamètre `d` si elle
 est inchangée par une ouverture morphologique par un disque de diamètre `d` :
 `Z = dilate(erode(Z, d), d)`. Une ouverture est anti-extensive (`open(Z) ⊆ Z`) :
-il suffit de vérifier que `open(Z) ⊇ Z`.
+il suffit de vérifier que `open(Z) ⊇ Z`. C'est la définition de référence ; le
+vérificateur évalue l'approximation discrète ci-dessous.
 
-**Définition discrète.** On travaille sur les centres de pixels. Pour un rayon
-`r = d/2` :
+**Définition discrète (implémentée).** Une ouverture exacte sur l'union des
+carrés des pixels n'a pas de calcul linéaire simple ; le vérificateur
+l'évalue sur un **réseau à quart de pixel** (4 × 4 points par pixel, dont le
+centre), avec la tolérance `ε = √2 / 8 ≈ 0,18` (la demi-diagonale d'une maille
+du réseau). Pour un rayon `r = d / 2` :
 
-- `Z` est **érodée** en `p ∈ Z` si tout pixel `q` à distance (euclidienne, entre
-  centres) `≤ r` de `p` appartient à `Z`, c'est-à-dire si la distance de `p` au
-  complément de `Z` est `> r` ;
-- `p ∈ open_r(Z)` s'il existe un pixel érodé `e` à distance `≤ r` de `p`.
+- la zone est l'union des carrés fermés de ses pixels ; hors de l'image, les
+  pixels virtuels portent la zone du pixel de bord le plus proche (les zones
+  touchant le bord se prolongent, le bord de l'image n'est pas une frontière) ;
+- `ρ(p)` est la distance exacte de `p` au carré du plus proche pixel d'une
+  autre zone ;
+- un point `e` du réseau est **érodé** si `ρ(e) ≥ r − ε` ;
+- le pixel de centre `c` est **conservé** s'il existe un point érodé `e` à
+  distance `≤ r` de `c` (en pixels). Sinon il est **trop fin**.
 
-Le bord de l'image n'est pas une frontière : la zone se prolonge hors de
-l'image (les zones qui touchent le bord ne sont pas érodées par lui). La
-largeur minimale d'une bande de `w` pixels qui respecte R1 est `w ≥ d` : une
-bande de 3 pixels est supprimée pour `d = 4`, une bande de 4 pixels est
-conservée. Les pixels de `Z \ open(Z)` sont les pixels **trop fins**.
+Pourquoi cette tolérance : le point érodé le plus proche d'un pixel conservé
+par l'ouverture exacte tombe en général entre deux points du réseau, à moins
+de `ε` de l'un d'eux ; comme `ρ` est 1-Lipschitz, ce point du réseau a
+`ρ ≥ r − ε` et n'est pas plus loin du pixel. Sans tolérance, un bord à 45°
+(cas limite de l'ouverture exacte : le point érodé le plus proche est à
+`r − 0,1` du pixel, sur la diagonale entre deux points du réseau) serait
+déclaré trop fin pour la plupart des `d`. Avec elle, la règle est **légèrement
+plus clémente que l'ouverture exacte** (elle peut conserver un pixel que
+l'ouverture exacte retire lorsque sa marge exacte est inférieure à `2 ε`,
+jamais l'inverse) et reste **stable** sur les cas limites. Elle est
+**linéaire** (deux transformées de distance euclidienne exactes, l'une sur le
+réseau) et **monotone** en `d` à `2 ε` près.
 
-La vérification est linéaire : une transformée de distance euclidienne exacte
-(Felzenszwalb et Huttenlocher, séparable) pour l'érosion, une seconde sur
-l'ensemble érodé pour la dilatation. Le plus grand `d` qui respecte R1 pour
-toutes les zones (le `d` qui suffit) s'obtient par dichotomie sur `d`, en
-six passes environ (`d` par pas de ½ pixel).
+Cas de référence (testés dans `tests/unit_tests.cpp`) :
+
+| Forme | Résultat |
+|---|---|
+| bande de `w` pixels | conservée jusqu'à `d = w + 0,25` sur la grille du quart de pixel (point érodé au milieu : `w / 2 ≥ r − ε`) ; une bande de 3 pixels est trop fine pour `d = 4`, une bande de 4 passe ; pour `d = f√2 = 5,66`, une bande de 5 pixels est trop fine, une bande de 6 passe |
+| colonne de 1 pixel | trop fine dès `d = 1,5` ; plus grand `d` sûr : 1,25 |
+| ligne diagonale de 1 pixel | trop fine dès `d = 2` (largeur continue 0,71) |
+| bande diagonale de 3 pixels | trop fine dès `d = 2,5` (largeur continue 2,1) |
+| bord à 45° | conservé à tout `d` raisonnable : l'escalier ne crée pas de zone fine, le point du réseau à un quart de pixel à l'intérieur de la diagonale est à 1,41 du centre du pixel et à 1,77 de l'autre zone |
+| angle droit vif | perd son pixel de pointe à partir de `d = 4` (pointe à 2,12 du point érodé le plus proche, rayon 2) ; le pixel voisin est conservé ; plus grand `d` sûr : 3,25 |
+| pointe du losange `\|x−8\| + \|y−8\| ≤ 7` | les quatre pointes perdent 3 pixels chacune à `d = 4`, les bords sont conservés |
+
+Le `d` qui suffit (`d_min`) est le **plus grand `d` sûr** : les valeurs de la
+grille du quart de pixel sont essayées de 0,25 vers le haut et `d_min` est la
+dernière avant le premier échec, donc tous les `d ≤ d_min` passent (la règle
+n'étant monotone qu'à `2 ε` près, une dichotomie supposant la monotonie pourrait
+donner un `d` qui échoue en dessous). Le balayage s'arrête à `2 f√2` : au-delà,
+le rapport indique que R1 passe jusqu'à cette limite.
 
 R1 impose à la fois une largeur minimale `d` et des angles arrondis d'un rayon
 `≥ d/2`. Il faut `d ≥ f` : une zone plus étroite que `f` a des coins de cellule
@@ -368,24 +396,70 @@ distance de B3 et n'est pas faite par le solveur.
 
 ## 9. Le vérificateur (G3)
 
-`cdf_verify` lit une image TGA, `f`, `N`, `d` et `K`, segmente l'image en zones,
-puis produit :
+`cdf_verify` (outils/`cdf_verify.cpp`, bibliothèque `CDFLibrary/src/Verify.cpp`)
+lit une image TGA, `f`, `N`, `d` et `K`, segmente l'image en zones, puis
+produit :
 
-- une **carte des violations** (TGA) : image source assombrie, pixels trop fins
-  (R1) en rouge, fenêtres trop denses (R2) encadrées en cyan avec leur nombre
-  de zones ;
-- un **rapport** : nombre de zones, de pixels trop fins par zone, fenêtres trop
-  denses et zones concernées, `d_min` et `K_min`, réglages qui suffisent
-  (`N`, `d`, et pour `f' < f`) ;
-- en option, le **diagnostic de forme** (b) : pour chaque cellule et zone
-  présente, l'écart maximal entre l'interpolation bilinéaire du champ aux coins
-  et le champ exact ; les cellules où il dépasse ½ pixel sont signalées.
+- un **rapport** texte : nombre de zones ; pour R1 le nombre de pixels trop
+  fins, les zones concernées et les zones qui disparaissent entièrement ; pour
+  R2 le nombre de fenêtres trop denses et le plus grand nombre de zones dans
+  une fenêtre ; les **réglages qui suffisent** : `d ≤ d_min` (plus grand `d`
+  sûr, §5), `K ≥ K_min`, `N ≥ K_min`, et pour des facteurs plus petits
+  `f' < f` les valeurs `K_min(f')` et la vérification de R1 à `d = f'√2` ;
+- une **carte des violations** (`--map`, TGA) : image source assombrie à 35 %,
+  pixels trop fins (R1) en rouge, fenêtres trop denses (R2) encadrées en cyan ;
+- avec `--list-zones`, la liste des zones concernées (taille, boîte englobante,
+  pixels trop fins, fenêtres denses) ; avec `--strict`, un code de retour non
+  nul quand le contrat est violé.
 
-Il est linéaire en le nombre de pixels (à constantes près : dichotomie sur `d`,
-`4 f²` lectures par texel pour R2) et sert aussi d'outil indépendant, avant
-tout encodage.
+Il est linéaire en le nombre de pixels (à `d` donné : deux transformées de
+distance, l'une sur le réseau à quart de pixel, soit `16 wh` points ; le
+balayage de `d_min` ajoute au plus `8 f√2` passes, arrêtées à `2 f√2` ; `4 f²`
+lectures par texel pour R2) : 2,4 s pour `patrick_star_512.tga` (f = 4),
+moins de 2 s pour les images 256×256 du corpus, machine de développement.
 
----
+**Segmentation des zones.** Tant que la phase 1 n'est pas fusionnée,
+`segmentZones()` appelle la segmentation actuelle de l'encodeur
+(`computePseudoLuminosity` puis `tagCluster` sur la pseudo-luminosité). Cette
+segmentation crée une micro-zone par pixel antialiasé et découpe le fond en
+plusieurs grappes ; **ces zones ne sont pas celles sur lesquelles le contrat
+est défini** et les rapports ci-dessous sont donc surtout une mesure de cette
+placeholder, à reprendre avec les zones B1/B2 (le code est isolé dans
+`segmentZones`, avec un commentaire, pour ce remplacement).
+
+### Rapports du corpus (f = 4, N = 3, d = f√2 = 5,66, K = N − 1 = 2)
+
+| Image | Zones | Pixels trop fins | Zones qui disparaissent | `d_min` | Fenêtres trop denses | Zones max / fenêtre | `K_min` | Contrat |
+|---|---|---|---|---|---|---|---|---|
+| `disk` | 2 | 0 (0 %) | 0 | 6,25 | 0 (0 %) | 2 | 2 | respecté |
+| `flag` | 3 | 0 (0 %) | 0 | ≥ 11,31 (limite) | 0 (0 %) | 2 | 2 | respecté |
+| `checker8` | 1024 | 3844 (5,9 %) | 0 | 3,25 | 3844 (93,8 %) | 4 | 4 | violé |
+| `cross_cell` | 4 | 4 (0,006 %) | 0 | 3,25 | 4 (0,1 %) | 4 | 4 | violé |
+| `cross_texel` | 4 | 4 (0,006 %) | 0 | 3,25 | 1 (0,02 %) | 4 | 4 | violé |
+| `rings` | 31 | 28 (0,04 %) | 4 | 3,25 | 0 (0 %) | 2 | 2 | violé |
+| `wheel5` | 2 | 80 (0,12 %) | 0 | 1,25 | 0 (0 %) | 2 | 2 | violé |
+| `lines_h` | 9 | 2560 (3,9 %) | 4 | 1,25 | 324 (7,9 %) | 3 | 3 | violé |
+| `lines_diag` | 1068 | 10237 (15,6 %) | 1035 | 1,25 | 2791 (68,1 %) | 10 | 10 | violé |
+| `noise` | 15826 | 16384 (100 %) | 15826 | 1,25 | 1024 (100 %) | 64 | 64 | violé |
+| `patrick_star_512` | 13556 | 27202 (10,4 %) | 13533 | 1,25 | 3590 (21,9 %) | 53 | 53 | violé |
+
+Lecture :
+
+- les deux cas qui respectent le contrat sont les seuls dont les zones sont
+  larges et peu nombreuses ;
+- `checker8` ne perd que les **pointes des angles droits** de ses carrés
+  (§5) : 3844 pixels, `d ≤ 3,25` lui suffit pour R1, mais il lui faut
+  `K = 4` (le croisement de quatre carrés sur un centre de texel), le piège
+  annoncé en R2 ; les deux croix échouent pour la même raison (`K = 4`, une
+  fenêtre) ;
+- `lines_h` contient des traits de 1 à 4 pixels : à `d = 2` les traits de
+  1 pixel sont déclarés trop fins (256 pixels), à `d = 3` ceux de 1 et 2
+  pixels (768), à `d = 4` ceux de 1 à 3 pixels (1536), à `d = 4,5` les quatre
+  largeurs (2560, les quatre zones disparaissent) : exactement le modèle du
+  §5 (une bande de `w` pixels passe jusqu'à `w + 0,25`) ;
+- les cas à zones microscopiques (`noise`, `patrick`, `lines_diag`) mesurent
+  surtout la segmentation placeholder : `K_min = 53` pour Patrick n'a de sens
+  qu'avec les zones B1/B2.
 
 ## 10. État de l'implémentation
 
@@ -394,6 +468,6 @@ tout encodage.
 | Point | État |
 |---|---|
 | G1 Modèle | Ce document |
-| G3 Vérificateur | `CDFLibrary/src/Verify.cpp`, `tools/cdf_verify.cpp` |
+| G3 Vérificateur | Livré : `CDFLibrary/src/Verify.cpp`, `tools/cdf_verify.cpp`, tests dans `tests/unit_tests.cpp` et `ctest` (`cdf_verify_patrick`), rapport du corpus au §9. Segmentation des zones : placeholder (§9) |
 | G4 Solveur | `CDFLibrary/src/CellSolver.cpp` |
 | G5 Mesures | Voir §11 |

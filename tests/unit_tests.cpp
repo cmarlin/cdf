@@ -1,8 +1,10 @@
 // Unit tests of the corrections of ROADMAP 0.2 (one test per defect of
 // ARCHITECTURE.md §6). Plain asserts: a failed test aborts with the line number.
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "Image.hpp"
@@ -12,6 +14,7 @@
 #include "ExtractLayer.hpp"
 #include "DumpBuffer.hpp"
 #include "tga.h"
+#include "Verify.hpp"
 
 namespace
 {
@@ -326,6 +329,235 @@ static bool samePixel(const uint8_t* _a, const uint8_t* _b)
 	}
 }
 
+
+	// ---- Guaranteed mode: contract verifier (ROADMAP G3) ----
+
+	// 24x24 grey image with a black horizontal band of _w rows starting at row 8
+	// (rows 0..7 and 8+_w..23 are grey, 8 and 16-_w rows at least, and they
+	// continue outside the image).
+	Image bandImage(unsigned _w)
+	{
+		Image image;
+		image.init(24, 24);
+		image.fill(128, 128, 128);
+		for(unsigned y = 8; y < 8 + _w; ++y)
+			for(unsigned x = 0; x < 24; ++x)
+				image.set(x, y, 0, 0, 0);
+		return image;
+	}
+
+	// R1 on bands. The discrete opening (docs/guaranteed_mode.md, 5.1) keeps a
+	// band of w pixels up to the diameter d = w + 0.25 on the quarter pixel
+	// grid: the eroded lattice point at the middle of the band is at w / 2 of
+	// both edges, and the tolerance is sqrt(2) / 8 = 0.18.
+	void testVerifyRuleR1Bands()
+	{
+		VerifySettings settings;
+		settings.factor = 4;
+		settings.layers = 3;
+		settings.minZoneWidth = 4;
+		settings.maxZonesPerWindow = 0;
+
+		// d = 4: a band of 3 pixels (1.5 < 4 / 2 - 0.18) is too thin, a band
+		// of 4 pixels (2 >= 1.82) passes.
+		VerifyReport report;
+		Image image = bandImage(3);
+		CHECK(verifyContract(report, &image.rgba[0], 24, 24, settings));
+		CHECK(report.zoneCount == 3);
+		CHECK(report.thinPixelCount == 72);
+		CHECK(report.thinZoneCount == 1);
+		CHECK(report.vanishingZoneCount == 1);
+		CHECK(report.zones[1].pixelCount == 72);   // the band is the second zone, in raster order
+		CHECK(report.zones[1].violationPixels == 72);
+		CHECK(report.zones[1].minY == 8 && report.zones[1].maxY == 10);
+		CHECK(report.thinMask[8 * 24 + 12] == 1);
+		CHECK(report.thinMask[7 * 24 + 12] == 0);
+		CHECK(!report.respected());
+		image = bandImage(4);
+		CHECK(verifyContract(report, &image.rgba[0], 24, 24, settings));
+		CHECK(report.thinPixelCount == 0);
+		CHECK(report.respected());
+		CHECK(report.largestValidD == 4.25);
+
+		// d = f * sqrt(2) = 5.66: a band of 5 pixels is too thin, a band of 6
+		// passes; its largest safe d is 6.25.
+		settings.minZoneWidth = 5.66;
+		image = bandImage(5);
+		CHECK(verifyContract(report, &image.rgba[0], 24, 24, settings));
+		CHECK(report.thinPixelCount == 120);
+		image = bandImage(6);
+		CHECK(verifyContract(report, &image.rgba[0], 24, 24, settings));
+		CHECK(report.thinPixelCount == 0);
+		CHECK(report.largestValidD == 6.25);
+
+		// A one pixel wide column: too thin from d = 1.5 on (0.5 < 0.75 - 0.18),
+		// so its largest safe d is 1.25.
+		image.init(16, 16);
+		image.fill(128, 128, 128);
+		for(unsigned y = 0; y < 16; ++y)
+			image.set(8, y, 0, 0, 0);
+		settings.minZoneWidth = 2;
+		CHECK(verifyContract(report, &image.rgba[0], 16, 16, settings));
+		CHECK(report.zoneCount == 3);
+		CHECK(report.thinPixelCount == 16);
+		CHECK(report.vanishingZoneCount == 1);
+		CHECK(report.largestValidD == 1.25);
+	}
+
+	// R1 on corners and diagonal edges. A sharp right angle loses its tip
+	// pixel for d >= 4: the tip centre is at sqrt(2) * (d / 2 - 1 / 2) = 2.12
+	// of the nearest eroded lattice point (1.5, 1.5), beyond the radius 2,
+	// while the next pixel (1, 0) is 1.58 away and kept. A 45 degree edge is
+	// a staircase of such corners, but the zone continues behind each step:
+	// the lattice point one quarter pixel inside the diagonal is at 1.41 of
+	// the pixel centre and 1.77 from the other zone, so the edge passes.
+	void testVerifyRuleR1Corners()
+	{
+		VerifySettings settings;
+		settings.factor = 4;
+		settings.layers = 3;
+		settings.minZoneWidth = 4;
+		settings.maxZonesPerWindow = 0;
+		VerifyReport report;
+
+		Image square;
+		square.init(16, 16);
+		square.fill(0, 0, 0);
+		for(unsigned y = 5; y < 16; ++y)
+			for(unsigned x = 5; x < 16; ++x)
+				square.set(x, y, 200, 200, 200);
+		CHECK(verifyContract(report, &square.rgba[0], 16, 16, settings));
+		CHECK(report.zoneCount == 2);
+		CHECK(report.thinPixelCount == 1);
+		CHECK(report.thinZoneCount == 1);
+		CHECK(report.vanishingZoneCount == 0);
+		CHECK(report.thinMask[5 * 16 + 5] == 1);   // the tip
+		CHECK(report.thinMask[5 * 16 + 6] == 0);
+		CHECK(report.thinMask[6 * 16 + 5] == 0);
+		CHECK(report.thinMask[6 * 16 + 6] == 0);
+		// The tip is kept again for d <= 3.25 (lattice point (1, 1.25): 1.5
+		// from the other zone, 1.6 from the tip centre).
+		CHECK(report.largestValidD == 3.25);
+
+		// A diamond |x - 8| + |y - 8| <= 7: the four edges pass, the four tips
+		// (a lone pixel on a row of three) lose 3 pixels each.
+		Image diamond;
+		diamond.init(16, 16);
+		diamond.fill(0, 0, 0);
+		for(unsigned y = 0; y < 16; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+				if(std::abs((int)x - 8) + std::abs((int)y - 8) <= 7)
+					diamond.set(x, y, 200, 200, 200);
+		CHECK(verifyContract(report, &diamond.rgba[0], 16, 16, settings));
+		CHECK(report.zoneCount >= 2);   // the pseudo-luminosity segmentation may split the background
+		CHECK(report.thinPixelCount == 12);
+		CHECK(report.thinMask[1 * 16 + 8] == 1);   // top tip
+		CHECK(report.thinMask[2 * 16 + 7] == 1);
+		CHECK(report.thinMask[2 * 16 + 9] == 1);
+		CHECK(report.thinMask[2 * 16 + 8] == 0);
+		CHECK(report.thinMask[3 * 16 + 6] == 0);   // first staircase pixel: kept
+		CHECK(report.thinMask[8 * 16 + 8] == 0);   // centre
+		CHECK(!report.respected());
+
+		// A black half plane limited by x + y = 11: the 45 degree edge is
+		// kept entirely (the two pixels of the edge that end on the border of
+		// the image are sharp tips and are not checked here).
+		Image halfPlane;
+		halfPlane.init(16, 16);
+		halfPlane.fill(128, 128, 128);
+		for(unsigned y = 0; y < 16; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+				if(x + y <= 11)
+					halfPlane.set(x, y, 0, 0, 0);
+		CHECK(verifyContract(report, &halfPlane.rgba[0], 16, 16, settings));
+		CHECK(report.zoneCount == 2);
+		CHECK(report.thinPixelCount == 0);
+		CHECK(report.respected());
+	}
+
+	// R2: four vertical bands of 4 pixels (one cell each) on 16x16 with f = 4.
+	// The windows of texels 1 and 2 span three bands, the others two.
+	void testVerifyRuleR2Bands()
+	{
+		VerifySettings settings;
+		settings.factor = 4;
+		settings.layers = 3;
+		settings.minZoneWidth = 0;
+		settings.maxZonesPerWindow = 2;
+		Image image;
+		image.init(16, 16);
+		for(unsigned y = 0; y < 16; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+			{
+				const uint8_t v = (uint8_t)(40 * (x / 4) + 20);
+				image.set(x, y, v, v, v);
+			}
+		VerifyReport report;
+		CHECK(verifyContract(report, &image.rgba[0], 16, 16, settings));
+		CHECK(report.zoneCount == 4);
+		CHECK(report.maxZonesInWindow == 3);
+		CHECK(report.denseWindowCount == 8);          // texels 1 and 2 of the 4 rows
+		CHECK(report.zonesInWindow[0 * 4 + 0] == 2);  // clipped window: bands 0 and 1
+		CHECK(report.zonesInWindow[0 * 4 + 1] == 3);
+		CHECK(report.zonesInWindow[1 * 4 + 2] == 3);
+		CHECK(report.zonesInWindow[3 * 4 + 3] == 2);
+		CHECK(!report.respected());
+		settings.maxZonesPerWindow = 3;
+		CHECK(verifyContract(report, &image.rgba[0], 16, 16, settings));
+		CHECK(report.denseWindowCount == 0);
+		CHECK(report.respected());
+		CHECK(report.zones[0].denseWindows == 0);
+	}
+
+	// R2: four zones meeting on a texel centre (ROADMAP G2): every cell holds
+	// one zone, but the window of that texel holds the four.
+	void testVerifyRuleR2CrossOnTexelCentre()
+	{
+		VerifySettings settings;
+		settings.factor = 4;
+		settings.layers = 3;
+		settings.minZoneWidth = 0;
+		settings.maxZonesPerWindow = 3;
+		Image image;
+		image.init(16, 16);
+		for(unsigned y = 0; y < 16; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+				image.set(x, y, x < 6 ? 30 : 200, y < 6 ? 30 : 200, 0);
+		VerifyReport report;
+		CHECK(verifyContract(report, &image.rgba[0], 16, 16, settings));
+		CHECK(report.zoneCount == 4);
+		CHECK(report.maxZonesInWindow == 4);
+		CHECK(report.denseWindowCount == 1);
+		CHECK(report.zonesInWindow[1 * 4 + 1] == 4);
+		CHECK(report.zonesInWindow[0] == 1);
+		for(unsigned i = 0; i < 4; ++i)
+			CHECK(report.zones[i].denseWindows == 1);
+	}
+
+	// The violation map paints thin pixels in red and dense windows in cyan.
+	void testVerifyViolationMap()
+	{
+		Image image = bandImage(2);
+		VerifySettings settings;
+		settings.factor = 4;
+		settings.layers = 3;
+		settings.minZoneWidth = 4;
+		settings.maxZonesPerWindow = 1;
+		VerifyReport report;
+		CHECK(verifyContract(report, &image.rgba[0], 24, 24, settings));
+		CHECK(report.thinPixelCount == 48);
+		std::vector<uint8_t> map;
+		buildViolationMap(map, &image.rgba[0], report);
+		CHECK(map.size() == 24 * 24 * 4);
+		const uint8_t* red = &map[(8 * 24 + 12) * 4];
+		CHECK(red[0] == 255 && red[1] == 0 && red[2] == 0);
+		// A grey pixel away from the window outlines (rows 2, 5, 6, ...) is
+		// dimmed to 35 %.
+		const uint8_t* dimmed = &map[(3 * 24 + 12) * 4];
+		CHECK(dimmed[0] == 44 && dimmed[1] == 44 && dimmed[2] == 44);
+		CHECK(std::string(formatReport(report)).find("contract violated") != std::string::npos);
+	}
+
 int main()
 {
 	testExtractClusterNonSquareFactors();
@@ -336,6 +568,11 @@ int main()
 	testTGAReaderHonoursOrigin();
 	testTGAReaderRLE();
 	testDumpBufferDescriptor();
+	testVerifyRuleR1Bands();
+	testVerifyRuleR1Corners();
+	testVerifyRuleR2Bands();
+	testVerifyRuleR2CrossOnTexelCentre();
+	testVerifyViolationMap();
 	std::printf("cdf_tests: %d checks passed\n", g_checks);
 	return 0;
 }

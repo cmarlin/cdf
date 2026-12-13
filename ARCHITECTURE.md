@@ -233,7 +233,9 @@ rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 
 Deux chaînes de build coexistent, avec la même liste de sources pour la bibliothèque
 (`CDFLibrary.cpp`, `ExtractCluster.cpp`, `ExtractLayer.cpp`, `FillArea.cpp`,
-`SplitColorToLayer.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
+`SplitColorToLayer.cpp`, `Verify.cpp`) et pour le tester (`CDFTester.cpp`,
+`DumpBuffer.cpp`). CMake construit en plus `cdf_verify` (outils du mode garanti,
+§7).
 
 **CMake (Linux, macOS, Windows)** :
 
@@ -469,3 +471,15 @@ contrat R1/R2, changement de couche, solveur exact (G4) et vérificateur (G3).
 Il réutilise le pipeline ci-dessus pour tout ce qui est en amont des zones
 (pseudo-luminance et `tagCluster` aujourd'hui, zones B1/B2 demain) et ajoute ses
 propres composants, décrits dans ce document au fur et à mesure de leur livraison.
+
+**Vérificateur du contrat (G3)** : `CDFLibrary/src/Verify.cpp` (bibliothèque) et
+`tools/cdf_verify.cpp` (outil). `cdf_verify image.tga --factor 4 --layers 3 --d 5.66
+--K 2 [--map carte.tga] [--list-zones] [--strict]` vérifie les règles R1 (taille des
+détails, ouverture morphologique discrète sur un réseau à quart de pixel) et R2
+(densité des fenêtres de texel) sur les zones de l'image, écrit la carte des
+violations et un rapport avec les réglages qui suffisent (`d_min`, `K_min`).
+Linéaire, indépendant de tout encodage. La segmentation des zones est pour
+l'instant celle de l'étape 1–2 ci-dessus (`segmentZones`, à remplacer par les
+zones B1/B2) : les rapports du corpus (`docs/guaranteed_mode.md`, §9) restent
+dominés par ses micro-zones. Un test `ctest` (`cdf_verify_patrick`) lance l'outil
+sur `tests/data/patrick_star_512.tga`.
