@@ -24,4 +24,9 @@ Build
   ./build/CDFTester image.tga      # 32-bit TGA in, out-0.tga..out-2.tga (3 layers, /4)
   (Visual Studio: open CDF.sln)
 
+Documentation
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the encoding pipeline, the texture
+format, the GPU decoder, the state of each source file (live vs dead code) and
+known issues.
+
 
