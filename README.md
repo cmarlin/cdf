@@ -21,7 +21,7 @@ http://cmarlin.github.io/cdf/index.html
 Build
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
   cmake --build build
-  ./build/CDFTester image.tga      # 32-bit TGA in, out-0.tga..out-2.tga (3 layers, /4)
+  ./build/CDFTester image.tga      # 32-bit TGA in, out-0.tga..out-2.tga (3 layers, /4; --factor f --layers N)
   (Visual Studio: open CDF.sln)
   ctest --test-dir build          # measurement bench, non regression on the corpus
 

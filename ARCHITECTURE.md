@@ -377,10 +377,11 @@ sa couverture, non sa distance aux bords), que le décodeur ne peut pas corriger
 il ne distingue pas « frontière au centre du texel » de « trait fin couvrant le
 centre ».
 
-La démo retourne les deux coordonnées de texture (`1-s, 1-t`) : c'est ce qui
-compense l'orientation des `patrick_star-N.png` du dépôt, produits par l'ancienne
-chaîne (descripteur TGA faux, §6.11). Des textures régénérées par `CDFTester` sont
-déjà dans le bon sens : si on les remplace, il faut retirer ce retournement.
+Les textures `patrick_star-N.png` du dépôt sont produites par `CDFTester` actuel
+(`--factor 2 --layers 3` sur la référence 512×512, converties en PNG) : elles
+sont dans le bon sens et le shader les échantillonne comme l'image de référence,
+en `(s, 1-t)`. Les anciennes textures, issues de la première chaîne, étaient
+miroirées horizontalement et le shader les compensait par `(1-s, 1-t)`.
 
 Le canvas est le plus grand carré qui tient dans sa colonne (et dans la fenêtre),
 centré, et sa taille en pixels correspond à sa taille affichée multipliée par le
@@ -402,7 +403,7 @@ Deux chaînes de build coexistent, avec la même liste de sources pour la biblio
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/CDFTester image.tga      # écrit out-0.tga, out-1.tga, out-2.tga
+./build/CDFTester image.tga      # écrit out-0.tga, out-1.tga, out-2.tga (--factor f, --layers N)
 ```
 
 L'option `CDF_BUILD_TESTER` (activée par défaut) contrôle la construction du tester.
@@ -580,8 +581,9 @@ zones plus fines qu'un texel (Étape 5 et §3).
     d'entrée. Il pose pourtant `DESCRIPTOR_H_FLIP = 0x32`, qui active le bit 5
     (de haut en bas) **et** le bit 4 (de droite à gauche), et déclare 2 bits d'alpha
     au lieu de 8. Avec une entrée ImageMagick (de bas en haut, de gauche à droite),
-    les fichiers produits se lisent retournés sur les deux axes. La démo WebGL
-    compense par `(1-s, 1-t)`.
+    les fichiers produits se lisent en miroir horizontal (ce que mesurent les
+    anciennes textures de la démo, qui compensaient par `(1-s, 1-t)`, aujourd'hui
+    retiré).
 12. **Lecture TGA compressée (RLE) fausse** (`tga.h`) : pour un paquet répété,
     `iRLE` garde le bit `0x80`, et la boucle copie environ 128 + n pixels au lieu de
     n + 1, ce qui **déborde du buffer**. Un paquet brut lit n pixels au lieu de n + 1.

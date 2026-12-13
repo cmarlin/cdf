@@ -48,17 +48,31 @@ protected:
 int main(int argc, char* argv[])
 {
 	// Exit codes: 0 success, 1 usage, 2 unreadable or unsupported input, 3 encoding failed.
-	if(argc < 2)
+	// Options: --factor f (shrink factor, default 4), --layers N (default 3).
+	const char* image = NULL;
+	for(int i = 1; i < argc; ++i)
 	{
-		printf("usage: CDFTester <image.tga>   (24 or 32 bit TGA, writes out-<layer>.tga)\n");
+		if(strcmp(argv[i], "--factor") == 0 && i + 1 < argc)
+			SHRINK_FACTOR = (unsigned)atoi(argv[++i]);
+		else if(strcmp(argv[i], "--layers") == 0 && i + 1 < argc)
+			LAYER_COUNT = (unsigned)atoi(argv[++i]);
+		else if(image == NULL)
+			image = argv[i];
+		else
+			image = NULL;
+	}
+	if(image == NULL || SHRINK_FACTOR == 0 || LAYER_COUNT == 0 || LAYER_COUNT > CDF_MAX_LAYERS)
+	{
+		printf("usage: CDFTester <image.tga> [--factor f] [--layers N]\n"
+		       "  24 or 32 bit TGA in, writes out-<layer>.tga (f: shrink factor, 1 to %u layers)\n", CDF_MAX_LAYERS);
 		return 1;
 	}
 
 	printf("read input file...\n");
-	FILE* fin = fopen(argv[1], "rb");
+	FILE* fin = fopen(image, "rb");
 	if(fin == NULL)
 	{
-		printf("cannot open %s\n", argv[1]);
+		printf("cannot open %s\n", image);
 		return 2;
 	}
 	TGA_HEADER inHeader;
