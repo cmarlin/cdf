@@ -88,7 +88,9 @@ void nearestFeature(const std::vector<uint8_t>& _isFeature, const std::vector<ui
 
 float boundaryOffset(uint8_t _coverage)
 {
-	// The boundary passes inside an antialiased pixel, at (coverage - 0.5)
-	// from its centre towards the other zone: 0.5 for a pixel of coverage 1.
-	return (_coverage < 128 ? 0.5f : (_coverage - 128) / 254.0f);
+	// The boundary passes inside an antialiased pixel, at (coverage - 128) / 254
+	// pixels from its centre towards the other zone: -0.5 for a pixel of
+	// coverage 1 (barely in its zone), 0 for a half covered pixel, +0.5 for a
+	// pixel wholly in its zone.
+	return ((float)_coverage - 128.0f) / 254.0f;
 }

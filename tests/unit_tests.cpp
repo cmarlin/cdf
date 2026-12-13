@@ -415,6 +415,41 @@ namespace
 		CHECK(layerOf[0] == 1 && layerOf[1] == 0 && layerOf[2] == 1);
 	}
 
+	// K4 without the link 1-3 (ROADMAP B5). The triangle 0,1,2 forces one
+	// conflict; the lightest link (0-2, weight 8) is the best one to keep.
+	void testLayerAssignmentMinimisesConflictWeight()
+	{
+		ClusterGraph graph;
+		graph.reset(4);
+		const unsigned weight[4][4] = {{0, 10, 8, 10}, {10, 0, 10, 0}, {8, 10, 0, 10}, {10, 0, 10, 0}};
+		for(unsigned a = 0; a < 4; ++a)
+			for(unsigned b = 0; b < 4; ++b)
+				if(weight[a][b] != 0)
+					graph.addLink(a, b, weight[a][b]);
+
+		// Without the discount on the last layer the search reaches the optimum:
+		// 0 and 2 share a layer (link 8), 1 and 3 the other one.
+		std::vector<LayerId> layerOf;
+		CHECK(extractLayers(layerOf, 2, graph, 1) == 8);
+		CHECK(layerOf[0] == layerOf[2]);
+		CHECK(layerOf[1] == layerOf[3]);
+		CHECK(layerOf[0] != layerOf[1]);
+
+		// With the default discount the conflicts gather on the last layer;
+		// the returned weight is still the real one, not the discounted cost.
+		const unsigned remaining = extractLayers(layerOf, 2, graph);
+		unsigned real = 0;
+		for(unsigned a = 0; a < 4; ++a)
+		{
+			CHECK(layerOf[a] < 2);
+			for(unsigned b = a + 1; b < 4; ++b)
+				if(weight[a][b] != 0 && layerOf[a] == layerOf[b])
+					real += weight[a][b];
+		}
+		CHECK(remaining == real);
+		CHECK(remaining > 8);
+	}
+
 	// ---- TGA (§6.11 and §6.12) ----
 
 static bool samePixel(const uint8_t* _a, const uint8_t* _b)
@@ -588,6 +623,7 @@ int main()
 	testEncodeOneTexelOutput();
 	testEncodeRejectsInvalidParameters();
 	testSumOfConflictsCountsEachPairOnce();
+	testLayerAssignmentMinimisesConflictWeight();
 	testSplitsOnColourNotLuminance();
 	testAntialiasedPixelsAsCoverage();
 	testInputAlphaIsCoverage();

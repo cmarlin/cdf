@@ -63,8 +63,9 @@ InputData (RGBA8, W×H)                        OutputData (N × RGBA8, w×h), w 
  │     → ClusterGraph (vecteurs indexés par id de zone)
  │
  ├─4. affectation aux couches  extractLayers()             ExtractLayer.cpp
- │     glouton : plus gros cluster d'abord, couche avec le moins de conflits
- │     → std::vector<LayerId> layerOf (couche de chaque cluster)
+ │     DSATUR pondéré, puis recherche locale (déplacements et échanges) ;
+ │     conflits de la dernière couche (opaque) coûtés quatre fois moins
+ │     → std::vector<LayerId> layerOf (couche de chaque zone)
  │
  └─5. écriture des couches     splitBuffer()               SplitColorToLayer.cpp
        pour chaque couche : masque HR → deux transformées exactes (nearestFeature)
@@ -189,22 +190,52 @@ il est conservé pour les tests unitaires §6.1 et §6.7.
 
 ### Étape 4 — affectation aux couches (`extractLayers`, `ExtractLayer.cpp`)
 
-Heuristique gloutonne en deux temps :
+Coloration du graphe de conflits avec N couleurs (les couches), en trois temps
+(ROADMAP B5) :
 
-1. tri (`std::stable_sort`) des clusters par somme des poids de leurs arcs
-   décroissante (`ClusterGraph::sumOfWeights`), à poids égal ordre croissant des ids ;
-2. pour chaque cluster dans cet ordre, choix de la couche qui minimise la somme des
-   poids des arcs le reliant à des clusters **déjà placés** dans cette couche
-   (`countConflictsPerLayer`). En cas d'égalité, la couche d'indice le plus faible.
+1. **DSATUR pondéré.** À chaque étape on place la zone non placée la plus
+   contrainte : celle dont les voisines déjà placées occupent le plus de couches
+   (saturation), puis celle dont les arcs vers des zones placées pèsent le plus
+   lour, puis celle dont le poids total est le plus fort. La zone est placée sur la
+   couche où la somme pondérée de ses conflits est minimale ; en cas d'égalité, la
+   couche d'indice le plus faible. La file à priorité est « paresseuse » (une
+   entrée obsolète est ignorée), le graphe reste petit après B2.
+2. **Recherche locale.** Tant que le coût total baisse (32 passes au plus) : on
+   déplace une zone vers une couche de moindre coût, sinon on l'échange avec une
+   voisine placée sur une autre couche si l'échange baisse le coût. Les échanges
+   sortent des minima locaux du DSATUR (test `testLayerAssignmentMinimisesConflictWeight` :
+   8 au lieu de 20 sur un K4 privé d'un arc).
+3. **Dernière couche à part.** Toujours opaque, elle donne une frontière floue
+   (mélange des deux couleurs) et non un pixel faux quand deux de ses zones se
+   partagent un texel : ses conflits sont coûtés `(_lastLayerDivisor = 4)` fois
+   moins. Les zones en conflit inévitable vont donc s'y rassembler (le fond en
+   premier, puisqu'il touche tout), et les conflits des couches avant, visibles,
+   sont évités en priorité.
 
-La valeur retournée est la somme de ces minima, soit le poids des conflits non
-résolus ; `sumOfConflicts()` fournit le dénominateur affiché par le tester.
-Complexité O(C × N × degré moyen). Aucune optimisation globale (ni recuit ni
-échange) : le résultat dépend de l'ordre de visite, donc de l'ordre des égalités
-du tri (stable depuis la phase 0.3 ; auparavant `std::sort`, dont l'ordre des
-égalités dépendait de l'implémentation de la STL).
+La valeur retournée est le **poids réel** (non divisé) des conflits restants,
+chaque paire comptée une fois ; `sumOfConflicts()` fournit le dénominateur affiché
+par le tester. Le résultat est `layerOf[zone]` (`LayerId`, 8 bits). Coût mesuré
+avec le banc : `noise` ≈ 0,1 s, `patrick` ≈ 0,2 s par encodage.
 
-Le résultat est `layerOf[cluster]` (`LayerId`, 8 bits).
+Variantes mesurées et **écartées** (`cdf_bench`, forte erreur / trous / PSNR sur
+`patrick`) :
+
+- sans la remise à quatre de la dernière couche : 3,59 % / 2,38 % / 24,4 dB,
+  contre 3,45 % / 1,85 % / 25,3 dB avec elle ;
+- égalités de coût résolues vers la **dernière** couche (pour y envoyer les
+  grandes zones) : `patrick` 3,26 % / 25,5 dB, mais les traits fins y vont aussi
+  et `lines_diag` passe de 12,6 % / 18,5 dB à 15,6 % / 14,1 dB, `lines_h` de
+  2,3 % à 3,1 % ;
+- **occultation** (point 3 de B5, pixels recouverts par une couche avant opaque
+  « indifférents » pour les couches arrière) : le masque `ignored` de
+  `nearestFeature` est implémenté et testé, mais n'est pas utilisé par le
+  pipeline. Avec les distances exactes de B3, les trous (`alpha < 128` sur toutes
+  les couches) sont invisibles dans le shader (la dernière couche est opaque) :
+  l'occultation ne fait que les supprimer, au prix d'une erreur forte et d'un
+  PSNR dégradés (`patrick` 3,65 % / 0,14 % / 24,75 dB contre 3,45 % / 1,85 % /
+  25,3 dB ; sur les contours fins d'un pixel, la zone qui obtient le pixel est
+  celle qui rend sa couche opaque, pas la plus proche). Il est conservé pour le
+  mode garanti (Phase 2), où un pixel « indifférent » peut servir de marge.
 
 ### Étape 5 — écriture d'une couche (`splitBuffer`, `SplitColorToLayer.cpp`, `DistanceField.cpp`)
 
