@@ -507,8 +507,9 @@ ils ont été retirés du dépôt, l'historique git les conserve.
 
 Cette liste décrit le code d'origine. Les points **1, 2, 3, 7, 8, 9, 11 et 12 sont
 corrigés** (ROADMAP 0.2), le point **10** également (ROADMAP 0.3) : chaque correction a son test dans `tests/unit_tests.cpp`
-(`ctest`, `cdf_unit_tests`, `cdf_tester_*`). Les points 4, 5, 6 et 10 restent ouverts
-et sont traités par la ROADMAP (B3, B2, B2).
+(`ctest`, `cdf_unit_tests`, `cdf_tester_*`). Les points **4, 5 et 6 sont traités**
+par la phase 1 (B3, B2, B2) ; le point 4 laisse une contre-partie mesurée, les
+zones plus fines qu'un texel (Étape 5 et §3).
 
 1. **Facteur non carré** : dans `extractCluster`, les deux facteurs sont inversés.
    L'offset vertical vaut `j*_inWidth*widthRatio` au lieu de `heightRatio`, et
