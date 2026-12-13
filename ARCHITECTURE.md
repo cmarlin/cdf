@@ -406,6 +406,22 @@ d'envoyer à WebGL une image locale (origine différente). Il faut les servir en
 HTTP, par exemple `python3 -m http.server 8000 --bind 127.0.0.1 -d docs` puis
 `http://127.0.0.1:8000/`.
 
+Le banc de rendu `tools/render_check.py` vérifie cette chaîne sans navigateur
+ouvert. Il encode l'image (`CDFTester`, 3 couches), ouvre
+`WebGL_Quad.html?capture&layers=...` dans Chrome sans fenêtre (WebGL logiciel
+SwiftShader, mêmes pixels sur toutes les machines) et lit l'image du canvas
+(`toDataURL`, écrite dans `<pre id="capture">` et récupérée par `--dump-dom`).
+Il la compare à la référence composée sur fond noir et aux autres rendus donnés
+(SVG, PNG) : PSNR, pixels faux de plus de 32, pixels sans couche (`?holes`), et
+PSNR des variantes miroir x, miroir y, rotation 180° et rouge/bleu échangés.
+Si une variante colle mieux que l'image droite, le banc échoue : c'est le défaut
+du 13 décembre 2026, qu'il détecte (17,6 dB droit contre 33,1 dB en miroir x).
+L'image de test est `docs/sprout.svg`, un personnage original, asymétrique pour
+que les miroirs se voient, qui réunit aplats, contours épais, traits de 1 px,
+points plus fins qu'un texel, angles vifs et deux dégradés. `ctest` lance le banc
+(`cdf_render_check`, seuil 30 dB) quand Python 3 et Chrome ou Chromium sont
+présents.
+
 Le canvas est le plus grand carré qui tient dans sa colonne (et dans la fenêtre),
 centré, et sa taille en pixels correspond à sa taille affichée multipliée par le
 rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.

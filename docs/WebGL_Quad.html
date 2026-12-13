@@ -169,6 +169,19 @@ void main() {
 <script>
     var g = {};
 
+    // Page parameters (tools/render_check.py):
+    //   ?layers=PREFIX  textures PREFIX0.png, PREFIX1.png, PREFIX2.png (default patrick_star-)
+    //   ?holes          start with the magenta holes shown
+    //   ?capture        draw one frame of SIZE x SIZE pixels once the textures are
+    //   &size=SIZE      loaded (default 512), and write it as a PNG data URL in
+    //                   <pre id="capture"> (read with chrome --headless --dump-dom).
+    g.params = new URLSearchParams(window.location.search);
+    g.layerPrefix = g.params.get('layers') || 'patrick_star-';
+    g.capture = g.params.has('capture');
+    g.captureSize = parseInt(g.params.get('size') || '512', 10);
+    // ?holes: paint in magenta the pixels that no layer covers (as the checkbox).
+    g.holesParam = g.params.has('holes');
+
 //
 // makePlane
 //
@@ -271,7 +284,7 @@ function makePlane(ctx)
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d1"), 1);
         gl.uniform1i(gl.getUniformLocation(programCDF, "sampler2d2"), 2);
         g.showHolesLoc = gl.getUniformLocation(programCDF, "u_showHoles");
-        g.showHoles = false;
+        g.showHoles = g.holesParam;
         gl.uniform1f(g.showHolesLoc, 0);
 
         // Create a box. On return 'gl' contains a 'box' property with
@@ -283,9 +296,9 @@ function makePlane(ctx)
 
         // Load an image to use. Returns a WebGLTexture object
         //spiritTexture = loadImageTexture(gl, "resources/spirit.jpg");
-		cdfTexture0 = loadImageTexture(gl, "patrick_star-0.png");
-		cdfTexture1 = loadImageTexture(gl, "patrick_star-1.png");
-		cdfTexture2 = loadImageTexture(gl, "patrick_star-2.png");
+		cdfTexture0 = loadImageTexture(gl, g.layerPrefix + "0.png");
+		cdfTexture1 = loadImageTexture(gl, g.layerPrefix + "1.png");
+		cdfTexture2 = loadImageTexture(gl, g.layerPrefix + "2.png");
 
         // Create some matrices to use later and save their locations in the shaders
         g.mvMatrix = new J3DIMatrix4();
@@ -319,6 +332,19 @@ function makePlane(ctx)
         // column and the window, and its backing store matches its displayed size
         // (times the device pixel ratio), so the image is never stretched.
         var canvas = document.getElementById('example');
+        if (g.capture)
+        {
+            // Fixed backing store, whatever the window and the pixel ratio.
+            if (canvas.width != g.captureSize || canvas.height != g.captureSize)
+            {
+                canvas.width = g.captureSize;
+                canvas.height = g.captureSize;
+                gl.viewport(0, 0, canvas.width, canvas.height);
+            }
+            g.orthoMatrix = new J3DIMatrix4();
+            g.orthoMatrix.ortho(-g.scale, g.scale, -g.scale, g.scale, -1, 1);
+            return;
+        }
         var column = canvas.parentNode;
         var size = Math.max(1, Math.min(column.clientWidth, window.innerHeight - 110));
         var ratio = window.devicePixelRatio || 1;
@@ -404,6 +430,10 @@ function makePlane(ctx)
         //currentAngle = 0;
         //incAngle = 0.5;
         framerate = new Framerate("framerate");
+        if (g.capture) {
+            captureWhenLoaded(gl, 0);
+            return;
+        }
         var f = function() {
             drawPicture(gl);
             requestId = window.requestAnimFrame(f, c);
@@ -425,6 +455,24 @@ function makePlane(ctx)
         }
     }
 	
+    // Capture mode: wait for the three textures (g_loadingImages of J3DI.js),
+    // draw one frame and read it back in the same task (no preserveDrawingBuffer
+    // needed).
+    function captureWhenLoaded(gl, tries)
+    {
+        var out = document.getElementById('capture');
+        if (g_loadingImages.length > 0)
+        {
+            if (tries > 200) { out.textContent = 'error: textures not loaded'; return; }
+            setTimeout(function() { captureWhenLoaded(gl, tries + 1); }, 25);
+            return;
+        }
+        drawPicture(gl);
+        var error = gl.getError();
+        if (error != gl.NO_ERROR) { out.textContent = 'error: WebGL error ' + error; return; }
+        out.textContent = document.getElementById('example').toDataURL('image/png');
+    }
+
 	function localZoomIn()
 	{
 		g.scale *= 0.9;
@@ -449,6 +497,7 @@ function makePlane(ctx)
 </head>
 
 <body onload="start()">
+<pre id="capture" style="display: none"></pre>
 <!--<div style="width: 64px; height: 64px;">
     <img src="Runtime path" style="width: inherit" />
 </div>-->

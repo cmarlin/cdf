@@ -20,6 +20,11 @@ http://cmarlin.github.io/cdf/index.html
 Local demo (WebGL refuses file:// textures, serve the folder over HTTP):
   python3 -m http.server 8000 --bind 127.0.0.1 -d docs
   then open http://127.0.0.1:8000/ (Chrome, Chromium or Firefox)
+Render bench (encodes, renders the demo shader in headless Chrome, compares):
+  tools/render_check.py docs/sprout.svg                 # original test image
+  tools/render_check.py REF.png OTHER.svg --factor 2    # other renderings to compare
+  tools/render_check.py REF.png --textures docs/NAME-   # existing layers, no encoding
+  then open build/render_check/<name>/report.html (side by side, synchronized zoom)
 
 Build
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
