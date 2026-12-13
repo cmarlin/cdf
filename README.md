@@ -28,5 +28,7 @@ Documentation
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the encoding pipeline, the texture
 format, the GPU decoder, the state of each source file (live vs dead code) and
 known issues.
+See [ROADMAP.md](ROADMAP.md) for the planned work: a best-effort mode and a
+guaranteed mode with a contract on the image, and correction of images that break it.
 
 
