@@ -16,7 +16,8 @@ Vocabulaire :
 | **Couverture** | part d'un pixel couverte par sa zone (1 pour un pixel de zone, 0,5 à 1 pour un pixel de contour rattaché) |
 | **Couche / layer** | une texture LR ; regroupe un ensemble de clusters |
 | **Conflit** | deux clusters liés (voisins à l'échelle LR) affectés à la même couche |
-| **Distance** | distance de Chamfer (3 axial, 4 diagonal) au plus proche pixel d'une couche |
+| **Distance** | distance euclidienne exacte (en pixels HR) du centre d'un texel à la frontière d'une couche, positive à l'intérieur (B3) |
+| **Morceau de frontière** | segment unitaire séparant un pixel d'une couche du pixel le plus proche qui n'en fait pas partie, déplacé par la couverture d'un pixel antialiasé (B3) |
 
 ---
 
@@ -65,8 +66,9 @@ InputData (RGBA8, W×H)                        OutputData (N × RGBA8, w×h), w 
  │     → std::vector<LayerId> layerOf (couche de chaque cluster)
  │
  └─5. écriture des couches     splitBuffer()               SplitColorToLayer.cpp
-       pour chaque couche : masque HR → distances → 4 échantillons par texel LR
-       → RGB = couleur du pixel de couche le plus proche, A = distance signée (8 bits)
+       pour chaque couche : masque HR → deux transformées exactes (nearestFeature)
+       → morceau de frontière de chaque pixel → distance exacte au centre du texel
+       → RGB = couleur du pixel de couche le plus proche, A = 128 + pente × distance (8 bits)
 ```
 
 Toutes les structures intermédiaires sont des `std::vector` locaux à `EncodeCDF`.
@@ -185,48 +187,68 @@ du tri (stable depuis la phase 0.3 ; auparavant `std::sort`, dont l'ordre des
 
 Le résultat est `layerOf[cluster]` (`LayerId`, 8 bits).
 
-### Étape 5 — écriture d'une couche (`splitBuffer`, `SplitColorToLayer.cpp`)
+### Étape 5 — écriture d'une couche (`splitBuffer`, `SplitColorToLayer.cpp`, `DistanceField.cpp`)
 
-Pour une couche (les clusters dont `layerOf` vaut cet indice) :
+Pour une couche (les zones dont `layerOf` vaut cet indice), en unités de pixels HR
+(un pixel `p` couvre `[p, p+1)`, son centre est à `p + 0,5` ; le centre du texel
+`(i, j)` est à `((i + 0,5)·f, (j + 0,5)·f)`, c'est-à-dire sur un coin de pixel pour
+`f` pair) :
 
-1. **Masque HR** : `nearestDistance = 0` et `nearestPixel = soi-même` pour les pixels
-   de la couche ; `SHRT_MAX` et `~0` ailleurs.
-2. **Distance extérieure** `d_out` : deux passes de Chamfer 3/4 (`diffuseDistances`),
-   en `int`, avec propagation du pixel source le plus proche (`nearestPixel`).
-3. **Distance intérieure** `d_in` : astuce « signée ». On pose
-   `nearestInsideDistance = -d_out` pour les pixels extérieurs et `SHRT_MAX` pour les
-   pixels intérieurs, puis on relance `diffuseDistances`. Les valeurs négatives se
-   propagent vers l'intérieur et mesurent la profondeur de chaque pixel de la couche.
-4. **Échantillonnage** : pour chaque texel LR (i, j), quatre pixels HR pris au centre
-   de la tuile, aux offsets `f/2` et `(f-1)/2` en x et y : (1,1), (1,2), (2,1),
-   (2,2) pour f=4.
-
-Pour chaque texel, avec `S = d_out(UL)+d_out(UR)+d_out(DL)+d_out(DR)` :
+1. **Masque HR** : `inside[p]` vaut 1 pour les pixels de la couche, 0 ailleurs. Une
+   couche vide retourne sans toucher au buffer, que l'appelant a initialisé.
+2. **Transformées exactes** (`nearestFeature`, `DistanceField.cpp`) : transformée
+   euclidienne exacte en temps linéaire (algorithme de Felzenszwalb et Huttenlocher,
+   paraboles en une passe par direction) qui propage l'**indice** du pixel
+   fonction le plus proche. Deux transformées par couche : pour chaque pixel
+   intérieur, le pixel extérieur le plus proche (`nearestOutside`) ; pour chaque
+   pixel extérieur, le pixel intérieur le plus proche (`nearestInside`). Pas de
+   fonction (`kNoFeature`) si la couche remplit l'image ou est vide.
+3. **Morceau de frontière de chaque pixel** `p` : le segment de longueur 1
+   centré entre un pixel intérieur `a` et le pixel extérieur `b` le plus proche,
+   orienté de `a` vers `b` (normale `n`). Un pixel intérieur `p` prend
+   `b = nearestOutside[p]` et `a = nearestInside[b]` ; un pixel extérieur prend
+   `a = nearestInside[p]` et `b = nearestOutside[a]`. Le morceau est donc toujours
+   au bord de la couche, et un pixel éloigné du bord désigne le morceau qui se
+   trouve au bord, dans sa direction. Deux pixels pleins le placent à mi-distance
+   (le long de leur arête commune, ou sur leur coin commun pour une paire
+   diagonale) ; un pixel antialiasé (couverture `c`, B2) le place à
+   `(c − 128) / 254` pixel de son centre, vers l'autre côté, ce qui déplace la
+   frontière à l'intérieur du pixel avec une précision inférieure au pixel.
+4. **Distance au centre du texel** : parmi les morceaux des quatre pixels HR dont
+   les centres encadrent le centre du texel (offsets `f/2 − 1` et `f/2` pour
+   `f` pair), distance euclidienne au morceau le plus proche (projection bornée
+   aux extrémités du segment), comptée séparément pour les pixels intérieurs et
+   les pixels extérieurs. Le côté qui donne la distance la plus courte dit de
+   quel côté du bord est le centre ; quand les deux côtés voient le même morceau
+   (bord droit ou coin), la normale du morceau dit le côté, et un centre posé sur
+   le morceau est à distance nulle.
 
 ```
-si S <= 6        (moyenne <= 1,5 unité de Chamfer)  → texel considéré intérieur
-    alpha = 128 + 2 + S_in/4       (S_in = même somme sur d_in)
-sinon            → texel extérieur
-    alpha = 128 + 2 - S/4
-alpha borné à [0, 255]
+alpha = 128 + m_alphaSlope × distance      (distance > 0 à l'intérieur), borné à [0, 255]
 ```
 
-**alpha = 128 est la frontière** ; alpha > 128 = intérieur d'un cluster de la couche,
-alpha < 128 = extérieur. La pente est d'une unité d'alpha par unité de Chamfer de
-la distance moyenne des quatre échantillons, soit 3 unités par pixel HR et 12 par
-texel LR pour f=4.
-Le `+2` décale légèrement la frontière (un texel posé sur le bord sort à 130).
+**alpha = 128 est exactement la frontière** ; la pente par défaut vaut 3 unités
+d'alpha par pixel HR (12 par texel pour `f = 4`), à caler sur la bande
+d'antialiasage du shader (§3). Il n'y a plus de biais `+2` : le `TODO` de
+l'auteur (« avg could be an error ») est traité avec la §6.4.
 
-**RGB** = moyenne des couleurs des quatre pixels `nearestPixel` des quatre
-échantillons, c'est-à-dire de pixels qui **appartiennent** à la couche. La couleur
+**Limite d'échantillonnage** (R1 du ROADMAP, `d ≥ f`) : la distance est mesurée aux
+seuls centres des texels, qui sont des coins de pixel. Une forme plus fine que `f`
+pixels peut ne contenir aucun centre de texel : un trait horizontal d'un pixel ne
+donne au mieux qu'un alpha de 128 sur les texels qui l'encadrent, un trait à 45°
+d'au plus quatre pixels (largeur perpendiculaire 2,83) n'en contient aucun dans la
+phase du corpus. Ces texels sortent à 128 pile, et le filtrage bilinéaire les fait
+tomber sous le seuil dès qu'un texel voisin est plus bas : le décodeur les compte
+comme des trous (§3). L'ancien biais `+2` revendait 0,67 pixel à l'extérieur du
+trait et masquait ce phénomène au prix de traits plus épais que l'original.
+
+**RGB** = moyenne des couleurs des pixels `nearestInside` des quatre pixels
+encadrants, c'est-à-dire de pixels qui **appartiennent** à la couche. La couleur
 n'est donc jamais mélangée avec l'arrière-plan : seul l'alpha encode la couverture.
-Elle peut en revanche mélanger deux clusters différents d'une même couche, si les
-quatre échantillons n'ont pas le même plus proche cluster.
-Un texel éloigné de tout pixel de la couche garde la couleur du pixel de couche le
-plus proche (champ saturé) avec un alpha nul.
-
-Cas particulier : si la couche est vide (`pixelCount == 0`), la fonction retourne
-sans toucher au buffer, que l'appelant doit donc avoir initialisé.
+Elle peut en revanche mélanger deux zones différentes d'une même couche si les
+quatre pixels n'ont pas le même plus proche pixel de couche. Un texel éloigné de
+tout pixel de la couche garde la couleur du pixel de couche le plus proche (champ
+saturé) avec un alpha nul.
 
 ### Contrat de l'API publique (`CDFLibrary.h`)
 
@@ -238,8 +260,9 @@ sans toucher au buffer, que l'appelant doit donc avoir initialisé.
   (`_inputData.m_bufferRGBA8`) et taille des buffers (voir §6).
 - `EncodeConfiguration` contient `m_layer`, `m_colourTolerance` (tolérance de
   couleur d'un cluster, 0 par défaut, B1), `m_blendTolerance` (résidu maximal d'un
-  pixel de contour, 12 par défaut, B2) et `m_backgroundColour` (couleur dont
-  l'alpha d'entrée est une couverture, noir par défaut, B2) ; le facteur de
+  pixel de contour, 12 par défaut, B2), `m_backgroundColour` (couleur dont
+  l'alpha d'entrée est une couverture, noir par défaut, B2) et `m_alphaSlope`
+  (pente de l'alpha, en unités d'alpha par pixel HR, 3 par défaut, B3) ; le facteur de
   réduction est implicite dans les dimensions de `OutputData`.
 - `EncodeEvent_C8` est toujours émis, après le découpage en clusters : la carte de
   pseudo-luminance qu'il annonçait n'existe plus (B1).
@@ -286,8 +309,8 @@ rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 ## 4. Chaîne de build
 
 Deux chaînes de build coexistent, avec la même liste de sources pour la bibliothèque
-(`CDFLibrary.cpp`, `ExtractCluster.cpp`, `ExtractLayer.cpp`, `FillArea.cpp`,
-`SplitColorToLayer.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
+(`CDFLibrary.cpp`, `Coverage.cpp`, `DistanceField.cpp`, `ExtractCluster.cpp`,
+`ExtractLayer.cpp`, `FillArea.cpp`, `SplitColorToLayer.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
 
 **CMake (Linux, macOS, Windows)** :
 
@@ -419,6 +442,10 @@ et sont traités par la ROADMAP (B3, B2, B2).
    (alpha 128) se place donc environ un demi-pixel HR à l'intérieur du trait, et le
    `+2` ajoute un léger biais dans le même sens. Un `TODO` de l'auteur signale déjà
    ce point (« avg could be an error »).
+   **Traité (B3)** : distance euclidienne exacte au centre du texel, frontière
+   placée par la couverture (Étape 5), `+2` supprimé. Contre-partie mesurée : les
+   texels d'une forme plus fine que `f` ne sont plus revendiqués par le biais, le
+   taux de trous du corpus monte (Mesure sur le corpus).
 5. **Alpha d'entrée ignoré** : l'antialiasing de l'image source n'est pas exploité
    (il engendre des micro-clusters) et la transparence n'est pas gérée.
    **Traité (B2)** : l'alpha est une couverture de `m_backgroundColour`, les

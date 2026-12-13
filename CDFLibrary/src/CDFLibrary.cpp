@@ -176,9 +176,9 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 		buffers[i] = _outputData.m_bufferRGBA8[i];
 	}
 
-	splitBuffer(buffers, layerOf, 
+	splitBuffer(buffers, layerOf,
 		widthLR, heightLR,
-		clusterIdHR, inDataHR, widthHR, heightHR);
+		clusterIdHR, coverageHR, inDataHR, widthHR, heightHR, _config.m_alphaSlope);
 	printf("split colors to buffers done\n");
 	
 	_result.m_status = EncodeResult::EncodeStatus_Success;

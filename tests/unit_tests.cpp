@@ -242,6 +242,75 @@ namespace
 		CHECK(buffers[0][0] == 200 && buffers[0][1] == 0 && buffers[0][2] == 0);
 	}
 
+	// B3: the alpha is the exact distance to the boundary at the centre of
+	// the texel, 128 on the boundary, m_alphaSlope units per HR pixel, and
+	// the boundary of an antialiased pixel is placed by its coverage.
+	void testExactDistancesAtTexelCentres()
+	{
+		Image image;
+		image.init(16, 8);
+		InputData input;
+		input.m_width = 16;
+		input.m_height = 8;
+		input.m_bufferRGBA8 = &image.rgba[0];
+		std::vector<std::vector<uint8_t> > buffers(2, std::vector<uint8_t>(4 * 2 * 4, 0));
+		OutputData output;
+		output.m_width = 4;
+		output.m_height = 2;
+		output.m_bufferRGBA8[0] = &buffers[0][0];
+		output.m_bufferRGBA8[1] = &buffers[1][0];
+		EncodeConfiguration config;
+		config.m_layer = 2;
+		EncodeResult result;
+
+		// Pink columns 0..5, a half blend in column 6, black from 7. Texel
+		// centres at x = 2, 6, 10, 14; the boundary runs at x = 6.5.
+		for(unsigned y = 0; y < 8; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+			{
+				if(x < 6) image.set(x, y, 252, 136, 111);
+				else if(x == 6) image.set(x, y, 126, 68, 55);
+				else image.set(x, y, 0, 0, 0);
+			}
+		EncodeCDF(result, config, output, input);
+		CHECK(result.m_status == EncodeResult::EncodeStatus_Success);
+		const int pink = (buffers[0][0] == 252) ? 0 : 1;
+		const int black = 1 - pink;
+		const int expectedPink[4] = {142, 130, 118, 106};   // 128 + 3 * (4.5, 0.5, -3.5, -7.5)
+		const int expectedBlack[4] = {115, 127, 139, 151};  // 128 - 3 * (4.5, 0.5, -3.5, -7.5), rounded
+		for(unsigned i = 0; i < 4; ++i)
+		{
+			const int a = buffers[pink][i * 4 + 3], b = buffers[black][i * 4 + 3];
+			CHECK(a >= expectedPink[i] - 1 && a <= expectedPink[i] + 1);
+			CHECK(b >= expectedBlack[i] - 1 && b <= expectedBlack[i] + 1);
+		}
+		CHECK(buffers[pink][3] > 128 && buffers[pink][1 * 4 + 3] > 128);   // the blend column is on the pink side up to 6.5
+
+		// The slope scales the alpha around the boundary.
+		config.m_alphaSlope = 6.0f;
+		EncodeCDF(result, config, output, input);
+		const int expectedSlope6[4] = {155, 131, 107, 83};
+		for(unsigned i = 0; i < 4; ++i)
+		{
+			const int a = buffers[pink][i * 4 + 3];
+			CHECK(a >= expectedSlope6[i] - 1 && a <= expectedSlope6[i] + 1);
+		}
+		config.m_alphaSlope = 3.0f;
+
+		// A plain vertical edge on pixel edges (x = 6): distance 4, 0, -4, -8.
+		for(unsigned y = 0; y < 8; ++y)
+			for(unsigned x = 6; x < 16; ++x)
+				image.set(x, y, 0, 0, 0);
+		EncodeCDF(result, config, output, input);
+		const int expectedEdge[4] = {140, 128, 116, 104};
+		for(unsigned i = 0; i < 4; ++i)
+		{
+			const int a = buffers[pink][i * 4 + 3], b = buffers[black][i * 4 + 3];
+			CHECK(a >= expectedEdge[i] - 1 && a <= expectedEdge[i] + 1);
+			CHECK(a + b >= 255 && a + b <= 257);   // the two layers share the texel consistently
+		}
+	}
+
 	// §6.2 and §6.8: rejected configurations.
 	void testEncodeRejectsInvalidParameters()
 	{
@@ -477,6 +546,7 @@ int main()
 	testSplitsOnColourNotLuminance();
 	testAntialiasedPixelsAsCoverage();
 	testInputAlphaIsCoverage();
+	testExactDistancesAtTexelCentres();
 	testTGAReaderHonoursOrigin();
 	testTGAReaderRLE();
 	testDumpBufferDescriptor();

@@ -51,9 +51,10 @@ namespace
 		unsigned colourTolerance;
 		unsigned blendTolerance;
 		std::string background;
+		float alphaSlope;
 		std::string filter;
 		std::vector<std::string> images;
-		Options() : factor(4), layers(3), corpus(false), table(false), allowChange(false), colourTolerance(0), blendTolerance(12) {}
+		Options() : factor(4), layers(3), corpus(false), table(false), allowChange(false), colourTolerance(0), blendTolerance(12), alphaSlope(3.0f) {}
 	};
 
 	struct TestCase
@@ -70,7 +71,7 @@ namespace
 			"  --layers N        number of layers (default 3)\n"
 			"  --colour-tolerance T  max channel difference inside a zone (default 0: exact colour)\n"
 			"  --blend-tolerance T  max channel difference of an antialiased pixel from the blend of its neighbours (default 12)\n"
-			"  --background R,G,B  colour the input alpha is a coverage of (default 0,0,0)\n"
+			"  --background R,G,B  colour the input alpha is a coverage of (default 0,0,0)\n"			"  --alpha-slope S    alpha units per HR pixel of signed distance (default 3)\n"
 			"  --corpus          add the synthetic corpus and the Patrick Star image (both orientations)\n"
 			"  --filter TEXT     only run the cases whose name contains TEXT\n"
 			"  --outdir DIR      write the decoded image and the error map of every case as TGA\n"
@@ -130,6 +131,7 @@ namespace
 			else if(arg == "--colour-tolerance" && i + 1 < _argc) _options.colourTolerance = (unsigned)std::atoi(_argv[++i]);
 			else if(arg == "--blend-tolerance" && i + 1 < _argc) _options.blendTolerance = (unsigned)std::atoi(_argv[++i]);
 			else if(arg == "--background" && i + 1 < _argc) _options.background = _argv[++i];
+			else if(arg == "--alpha-slope" && i + 1 < _argc) _options.alphaSlope = (float)std::atof(_argv[++i]);
 			else if(arg == "--outdir" && i + 1 < _argc) _options.outdir = _argv[++i];
 			else if(arg == "--table") _options.table = true;
 			else if(arg == "--baseline" && i + 1 < _argc) _options.baseline = _argv[++i];
@@ -278,6 +280,7 @@ namespace
 		config.m_layer = _options.layers;
 		config.m_colourTolerance = _options.colourTolerance;
 		config.m_blendTolerance = _options.blendTolerance;
+		config.m_alphaSlope = _options.alphaSlope;
 		if(!_options.background.empty())
 			std::sscanf(_options.background.c_str(), "%hhu,%hhu,%hhu", &config.m_backgroundColour[0], &config.m_backgroundColour[1], &config.m_backgroundColour[2]);
 		EncodeResult result;

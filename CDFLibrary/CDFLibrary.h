@@ -79,11 +79,17 @@ public:
 	// unchanged). A semi transparent pixel then has the colour of a blend and
 	// is handled like an antialiased contour pixel. Default: black.
 	uint8_t	m_backgroundColour[3];
+	// Signed distance to the boundary of a layer, in alpha units per HR pixel
+	// (alpha 128 is the boundary). It sets the width of the antialiasing band
+	// of the shader: 3 units per pixel gives a band of one pixel with the
+	// 3 unit band of the demo shader.
+	float	m_alphaSlope;
 
 	EncodeConfiguration()
 		:m_layer(0)
 		,m_colourTolerance(0)
 		,m_blendTolerance(12)
+		,m_alphaSlope(3.0f)
 	{
 		m_backgroundColour[0] = m_backgroundColour[1] = m_backgroundColour[2] = 0;
 	}

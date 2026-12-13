@@ -13,6 +13,7 @@ add_library(CDFLibrary STATIC
 	CDFLibrary/src/ExtractCluster.cpp
 	CDFLibrary/src/ExtractLayer.cpp
 	CDFLibrary/src/Coverage.cpp
+	CDFLibrary/src/DistanceField.cpp
 	CDFLibrary/src/FillArea.cpp
 	CDFLibrary/src/SplitColorToLayer.cpp
 )
