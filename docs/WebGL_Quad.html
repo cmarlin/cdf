@@ -109,7 +109,14 @@ framerate {
 
     void main()
     {
-        vec2 texCoord = vec2(v_texCoord.s, 1.0 - v_texCoord.t);
+        // The layers are upright on disk (first row = top of the image).
+        // 1-s: J3DIMatrix4.ortho() sets m11 = 2/(left-right), so it negates x and
+        //      the vertex with s = 1 lands on the left of the canvas.
+        // 1-t: texImage2D() puts the first row of the image at t = 0, and the
+        //      quad has t = 1 at the top of the canvas (ortho keeps y).
+        // Pushing patrick_star_512.png itself through this path with (1-s, 1-t)
+        // gives it back upright.
+        vec2 texCoord = vec2(1.0 - v_texCoord.s, 1.0 - v_texCoord.t);
         vec4 color0 = texture2D(sampler2d0, texCoord);
         vec4 color1 = texture2D(sampler2d1, texCoord);
         vec4 color2 = texture2D(sampler2d2, texCoord);
@@ -224,6 +231,14 @@ function makePlane(ctx)
     function init()
     {
         // Initialize
+        // Browsers refuse to upload file:// images into WebGL (cross-origin):
+        // the page must be served over HTTP, see README.md (Local demo).
+        if (window.location.protocol == 'file:') {
+          document.getElementById('framerate').innerHTML =
+              'Opened as file://: the browser blocks the textures. From the repository, run<br>' +
+              '<code>python3 -m http.server 8000 --bind 127.0.0.1 -d docs</code><br>' +
+              'then open http://127.0.0.1:8000/';
+        }
         var gl = initWebGL(
             // The id of the Canvas Element
             "example");

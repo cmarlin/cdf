@@ -379,9 +379,32 @@ centre ».
 
 Les textures `patrick_star-N.png` du dépôt sont produites par `CDFTester` actuel
 (`--factor 2 --layers 3` sur la référence 512×512, converties en PNG) : elles
-sont dans le bon sens et le shader les échantillonne comme l'image de référence,
-en `(s, 1-t)`. Les anciennes textures, issues de la première chaîne, étaient
-miroirées horizontalement et le shader les compensait par `(1-s, 1-t)`.
+sont dans le même sens que l'image de référence (mesuré : le décodage logiciel des
+trois couches donne 24,8 dB contre `patrick_star_512.png`, 10,2 dB en miroir).
+Deux pièges de la conversion TGA → PNG :
+* les TGA écrits par `CDFTester` sont non compressés à 32 bits, octets en ordre
+  BGRA (descripteur `0x28` : 8 bits d'alpha, de haut en bas) ; il faut un lecteur
+  TGA conforme, qui remet les canaux en RGB. Lire les octets bruts comme du RGBA
+  échange le rouge et le bleu (peau rose en bleu, short vert en cyan : c'est le
+  défaut qu'avait la régénération du 13 décembre 2026) ;
+* le shader échantillonne en `(1-s, 1-t)`, et ce n'est pas une compensation des
+  textures. `1-s` : `J3DIMatrix4.ortho()` (`J3DIMath.js`) pose
+  `m11 = 2/(left-right)`, soit -1 au lieu de +1 ; la projection de la démo inverse
+  donc l'axe x du quad (son `m22 = 2/(top-bottom)` est correct, y n'est pas
+  inversé). `1-t` : `texImage2D` range la première ligne de l'image en `t = 0`,
+  alors que le quad a `t = 1` en haut du canvas. Pousser la référence elle-même
+  dans ce pipeline avec `(1-s, 1-t)` la restitue droite ; avec `(s, 1-t)` elle
+  est miroirée horizontalement. Les textures d'avant le 13 décembre 2026 étaient
+  elles aussi droites (24,8 à 25,5 dB droites, 10 dB en miroir) : l'ancien
+  `(1-s, 1-t)` était déjà juste. La page plein écran chargeait par erreur
+  `g.orhtoMatrix` (indéfini, donc identité, sans inversion de x) : son
+  `(s, 1-t)` était juste pour cette raison ; elle charge maintenant l'ortho et
+  échantillonne comme l'autre page.
+
+Les pages WebGL ne marchent pas ouvertes en `file://` : les navigateurs refusent
+d'envoyer à WebGL une image locale (origine différente). Il faut les servir en
+HTTP, par exemple `python3 -m http.server 8000 --bind 127.0.0.1 -d docs` puis
+`http://127.0.0.1:8000/`.
 
 Le canvas est le plus grand carré qui tient dans sa colonne (et dans la fenêtre),
 centré, et sa taille en pixels correspond à sa taille affichée multipliée par le
@@ -581,9 +604,9 @@ zones plus fines qu'un texel (Étape 5 et §3).
     d'entrée. Il pose pourtant `DESCRIPTOR_H_FLIP = 0x32`, qui active le bit 5
     (de haut en bas) **et** le bit 4 (de droite à gauche), et déclare 2 bits d'alpha
     au lieu de 8. Avec une entrée ImageMagick (de bas en haut, de gauche à droite),
-    les fichiers produits se lisent en miroir horizontal (ce que mesurent les
-    anciennes textures de la démo, qui compensaient par `(1-s, 1-t)`, aujourd'hui
-    retiré).
+    les fichiers produits se lisent en miroir horizontal. Les textures actuelles
+    de la démo (descripteur `0x28`, écrit dans l'ordre du buffer) sont droites ;
+    le `(1-s, 1-t)` de son shader compense l'ortho de J3DI, pas les textures.
 12. **Lecture TGA compressée (RLE) fausse** (`tga.h`) : pour un paquet répété,
     `iRLE` garde le bit `0x80`, et la boucle copie environ 128 + n pixels au lieu de
     n + 1, ce qui **déborde du buffer**. Un paquet brut lit n pixels au lieu de n + 1.

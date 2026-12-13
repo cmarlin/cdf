@@ -17,6 +17,9 @@ Disavantage
 
 Demo
 http://cmarlin.github.io/cdf/index.html
+Local demo (WebGL refuses file:// textures, serve the folder over HTTP):
+  python3 -m http.server 8000 --bind 127.0.0.1 -d docs
+  then open http://127.0.0.1:8000/ (Chrome, Chromium or Firefox)
 
 Build
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
