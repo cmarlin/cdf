@@ -165,6 +165,13 @@ bool saveTGA(const std::string& _path, const Image& _image, std::string& _error)
 	return true;
 }
 
+bool loadImage(const std::string& _path, Image& _image, std::string& _error)
+{
+	const std::string::size_type dot = _path.find_last_of('.');
+	const std::string extension = dot == std::string::npos ? std::string() : _path.substr(dot + 1);
+	return extension == "png" ? loadPNG(_path, _image, _error) : loadTGA(_path, _image, _error);
+}
+
 void flipVertical(Image& _image)
 {
 	for(unsigned y = 0; y < _image.height / 2; ++y)
@@ -310,6 +317,117 @@ static void generateRings(Image& _image)
 		}
 }
 
+// ---- Vector style renders (thick strokes, few colours, antialiased) ----
+
+// Paints the pixels covered by _shape with _colour, with 4x4 supersampling:
+// a pixel on the edge gets the mix of what it covers, like a vector render.
+static void paint(Image& _image, bool (*_shape)(float, float), uint8_t _r, uint8_t _g, uint8_t _b)
+{
+	for(unsigned y = 0; y < _image.height; ++y)
+		for(unsigned x = 0; x < _image.width; ++x)
+		{
+			unsigned hits = 0;
+			for(unsigned sy = 0; sy < 4; ++sy)
+				for(unsigned sx = 0; sx < 4; ++sx)
+					if(_shape(x + (sx + 0.5f) / 4.0f, y + (sy + 0.5f) / 4.0f))
+						++hits;
+			if(hits == 0)
+				continue;
+			uint8_t* p = &_image.rgba[((size_t)y * _image.width + x) * 4];
+			for(unsigned c = 0; c < 3; ++c)
+			{
+				const uint32_t ink = c == 0 ? _r : (c == 1 ? _g : _b);
+				p[c] = (uint8_t)((p[c] * (16 - hits) + ink * hits) / 16);
+			}
+		}
+}
+
+static float squareDistanceToSegment(float _x, float _y, float _ax, float _ay, float _bx, float _by)
+{
+	const float dx = _bx - _ax, dy = _by - _ay;
+	const float t = std::max(0.0f, std::min(1.0f, ((_x - _ax) * dx + (_y - _ay) * dy) / (dx * dx + dy * dy)));
+	const float ex = _x - (_ax + t * dx), ey = _y - (_ay + t * dy);
+	return ex * ex + ey * ey;
+}
+
+// A 24 pixel wide diagonal band, black on white: two colours, one edge of
+// more than two texels.
+static bool bandShape(float _x, float _y)
+{
+	return squareDistanceToSegment(_x, _y, -40.0f, -10.0f, 300.0f, 266.0f) < 12.0f * 12.0f;
+}
+
+static void generateTwoColours(Image& _image)
+{
+	_image.init(kSize, kSize);
+	_image.fill(255, 255, 255);
+	paint(_image, bandShape, 0, 0, 0);
+}
+
+// Comic face: yellow disk with a black outline of 12 pixels, two eyes and a
+// red smile of 10 pixels. Strokes of three texels, five colours.
+static bool faceShape(float _x, float _y)
+{
+	const float r = std::sqrt((_x - 128.0f) * (_x - 128.0f) + (_y - 128.0f) * (_y - 128.0f));
+	return r < 104.0f;
+}
+static bool outlineShape(float _x, float _y)
+{
+	const float r = std::sqrt((_x - 128.0f) * (_x - 128.0f) + (_y - 128.0f) * (_y - 128.0f));
+	return r >= 92.0f && r < 104.0f;
+}
+static bool eyeLeftShape(float _x, float _y)
+{
+	return (_x - 92.0f) * (_x - 92.0f) + (_y - 108.0f) * (_y - 108.0f) < 10.0f * 10.0f;
+}
+static bool eyeRightShape(float _x, float _y)
+{
+	return (_x - 164.0f) * (_x - 164.0f) + (_y - 108.0f) * (_y - 108.0f) < 10.0f * 10.0f;
+}
+static bool smileShape(float _x, float _y)
+{
+	const float r = std::sqrt((_x - 128.0f) * (_x - 128.0f) + (_y - 128.0f) * (_y - 128.0f));
+	return r > 40.0f && r < 50.0f && _y > 128.0f;
+}
+
+static void generateThickStrokes(Image& _image)
+{
+	_image.init(kSize, kSize);
+	_image.fill(240, 240, 230);
+	paint(_image, faceShape, 250, 205, 50);
+	paint(_image, outlineShape, 20, 20, 20);
+	paint(_image, smileShape, 200, 30, 30);
+	paint(_image, eyeLeftShape, 20, 20, 20);
+	paint(_image, eyeRightShape, 20, 20, 20);
+}
+
+// ---- Out of contract: gradients (no zone has a constant colour) ----
+
+// Horizontal grey gradient: a new colour on every column.
+static void generateGradientLinear(Image& _image)
+{
+	_image.init(kSize, kSize);
+	for(unsigned y = 0; y < kSize; ++y)
+		for(unsigned x = 0; x < kSize; ++x)
+		{
+			const uint8_t v = (uint8_t)(x * 255 / (kSize - 1));
+			_image.set(x, y, v, v, v);
+		}
+}
+
+// Radial gradient, black centre to white corners, through a hue.
+static void generateGradientRadial(Image& _image)
+{
+	_image.init(kSize, kSize);
+	for(unsigned y = 0; y < kSize; ++y)
+		for(unsigned x = 0; x < kSize; ++x)
+		{
+			const float dx = (x + 0.5f - 128.0f) / 128.0f, dy = (y + 0.5f - 128.0f) / 128.0f;
+			const float t = std::min(1.0f, std::sqrt(dx * dx + dy * dy));
+			_image.set(x, y, (uint8_t)(255 * t), (uint8_t)(60 * t), (uint8_t)(255 * (1.0f - t) * t * 2.0f));
+		}
+}
+
 // Per pixel noise (deterministic): every pixel is its own zone.
 static void generateNoise(Image& _image)
 {
@@ -336,6 +454,10 @@ std::vector<CorpusItem> syntheticCorpus()
 		{"cross_cell", "four regions meeting on a texel boundary", generateCrossOnTexelBoundary},
 		{"wheel5", "hub with five spokes", generateWheelFiveSpokes},
 		{"rings", "concentric rings, 12 pixels wide", generateRings},
+		{"two_colours", "24 pixel black diagonal band on white (antialiased)", generateTwoColours},
+		{"thick_strokes", "comic face: 12 pixel outline, 10 pixel smile, 5 colours (antialiased)", generateThickStrokes},
+		{"gradient_linear", "horizontal grey gradient (out of contract)", generateGradientLinear},
+		{"gradient_radial", "radial colour gradient (out of contract)", generateGradientRadial},
 		{"noise", "per pixel grey noise (128x128)", generateNoise},
 	};
 	return std::vector<CorpusItem>(items, items + sizeof(items) / sizeof(items[0]));

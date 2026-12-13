@@ -30,8 +30,8 @@
 #define close _close
 #endif
 
-#ifndef CDF_TESTDATA_DIR
-#define CDF_TESTDATA_DIR "."
+#ifndef CDF_DOCS_DIR
+#define CDF_DOCS_DIR "."
 #endif
 
 namespace
@@ -66,6 +66,7 @@ namespace
 			"  --factor f        reduction factor (default 4)\n"
 			"  --layers N        number of layers (default 3)\n"
 			"  --corpus          add the synthetic corpus and the Patrick Star image (both orientations)\n"
+				"  images may be TGA or PNG\n"
 			"  --filter TEXT     only run the cases whose name contains TEXT\n"
 			"  --outdir DIR      write the decoded image and the error map of every case as TGA\n"
 			"  --table           print the errors split by reference colour\n"
@@ -148,16 +149,17 @@ namespace
 			items[i].generate(item.image);
 			_cases.push_back(item);
 		}
+		// The reference image is the vector drawing of the documentation,
+		// rasterised once (docs/patrick_star.svg, 512x512).
 		TestCase patrick;
-		if(loadTGA(std::string(CDF_TESTDATA_DIR) + "/patrick_star_512.tga", patrick.image, _error))
-		{
-			patrick.name = "patrick";
-			_cases.push_back(patrick);
-			TestCase flipped = patrick;
-			flipped.name = "patrick_flipped";
-			flipVertical(flipped.image);
-			_cases.push_back(flipped);
-		}
+		if(!loadPNG(std::string(CDF_DOCS_DIR) + "/patrick_star_512.png", patrick.image, _error))
+			return false;
+		patrick.name = "patrick";
+		_cases.push_back(patrick);
+		TestCase flipped = patrick;
+		flipped.name = "patrick_flipped";
+		flipVertical(flipped.image);
+		_cases.push_back(flipped);
 		return true;
 	}
 
@@ -313,7 +315,7 @@ int main(int _argc, char** _argv)
 		TestCase item;
 		std::string::size_type slash = options.images[i].find_last_of("/\\");
 		item.name = slash == std::string::npos ? options.images[i] : options.images[i].substr(slash + 1);
-		if(!loadTGA(options.images[i], item.image, error))
+		if(!loadImage(options.images[i], item.image, error))
 		{
 			std::fprintf(stderr, "%s: %s\n", options.images[i].c_str(), error.c_str());
 			return 2;

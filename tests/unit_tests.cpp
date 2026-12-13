@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Image.hpp"
+#include <zlib.h>
 
 #include "CDFLibrary.h"
 #include "ExtractCluster.hpp"
@@ -326,6 +327,113 @@ static bool samePixel(const uint8_t* _a, const uint8_t* _b)
 	}
 }
 
+	// ---- PNG reader of the bench ----
+
+	// Writes _image as a PNG whose scanlines use the five filters in turn.
+	bool writeTestPNG(const std::string& _path, const Image& _image)
+	{
+		std::vector<uint8_t> raw;
+		for(unsigned y = 0; y < _image.height; ++y)
+		{
+			raw.push_back((uint8_t)(y % 5));
+			for(unsigned x = 0; x < _image.width * 4; ++x)
+			{
+				const int v = _image.rgba[y * _image.width * 4 + x];
+				const int a = x >= 4 ? _image.rgba[y * _image.width * 4 + x - 4] : 0;
+				const int b = y > 0 ? _image.rgba[(y - 1) * _image.width * 4 + x] : 0;
+				const int c = x >= 4 && y > 0 ? _image.rgba[(y - 1) * _image.width * 4 + x - 4] : 0;
+				int filtered = v;
+				switch(y % 5)
+				{
+				case 1: filtered = v - a; break;
+				case 2: filtered = v - b; break;
+				case 3: filtered = v - (a + b) / 2; break;
+				case 4:
+					{
+						const int p = a + b - c, pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
+						filtered = v - (pa <= pb && pa <= pc ? a : (pb <= pc ? b : c));
+					}
+					break;
+				default: break;
+				}
+				raw.push_back((uint8_t)filtered);
+			}
+		}
+		std::vector<uint8_t> zipped(raw.size() * 2 + 64);
+		uLongf zippedSize = (uLongf)zipped.size();
+		if(compress(&zipped[0], &zippedSize, &raw[0], (uLong)raw.size()) != Z_OK)
+			return false;
+		zipped.resize(zippedSize);
+
+		FILE* file = std::fopen(_path.c_str(), "wb");
+		if(file == NULL)
+			return false;
+		bool ok = true;
+		const uint8_t signature[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+		ok = ok && std::fwrite(signature, 1, 8, file) == 8;
+		const uint8_t header[13] = {0, 0, 0, 3, 0, 0, 0, 2, 8, 6, 0, 0, 0};	// 3x2 RGBA
+		const uint8_t nameIHDR[4] = {'I', 'H', 'D', 'R'};
+		const uint8_t nameIDAT[4] = {'I', 'D', 'A', 'T'};
+		const uint8_t nameIEND[4] = {'I', 'E', 'N', 'D'};
+		const struct { const uint8_t* name; const uint8_t* data; unsigned length; } chunks[3] = {
+			{nameIHDR, header, sizeof(header)}, {nameIDAT, &zipped[0], (unsigned)zipped.size()}, {nameIEND, header, 0}};
+		for(unsigned i = 0; ok && i < 3; ++i)
+		{
+			const unsigned length = chunks[i].length;
+			const uint8_t* reversed = (const uint8_t*)&length;
+			uint8_t size[4] = {reversed[3], reversed[2], reversed[1], reversed[0]};
+			ok = ok && std::fwrite(size, 1, 4, file) == 4 && std::fwrite(chunks[i].name, 1, 4, file) == 4;
+			ok = ok && (length == 0 || std::fwrite(chunks[i].data, 1, length, file) == length);
+			uint32_t crc = (uint32_t)crc32(0, chunks[i].name, 4);
+			crc = (uint32_t)crc32(crc, chunks[i].data, length);
+			const uint8_t* crcBytes = (const uint8_t*)&crc;
+			uint8_t crcBE[4] = {crcBytes[3], crcBytes[2], crcBytes[1], crcBytes[0]};
+			ok = ok && std::fwrite(crcBE, 1, 4, file) == 4;
+		}
+		std::fclose(file);
+		return ok;
+	}
+
+	// Keeps the first 40 bytes: header and part of the first chunk.
+	void truncateFile(const std::string& _path)
+	{
+		FILE* file = std::fopen(_path.c_str(), "rb");
+		CHECK(file != NULL);
+		uint8_t head[40];
+		CHECK(std::fread(head, 1, sizeof(head), file) == sizeof(head));
+		std::fclose(file);
+		file = std::fopen(_path.c_str(), "wb");
+		CHECK(file != NULL);
+		CHECK(std::fwrite(head, 1, sizeof(head), file) == sizeof(head));
+		std::fclose(file);
+	}
+
+	void testPNGReader()
+	{
+		Image image;
+		image.init(3, 2);
+		const uint8_t pixels[6][4] = {{255, 0, 0, 255}, {0, 255, 0, 128}, {0, 0, 255, 0},
+		                             {10, 20, 30, 40}, {200, 150, 100, 50}, {1, 2, 3, 4}};
+		for(unsigned y = 0; y < 2; ++y)
+			for(unsigned x = 0; x < 3; ++x)
+				for(unsigned c = 0; c < 4; ++c)
+					image.rgba[(y * 3 + x) * 4 + c] = pixels[y * 3 + x][c];
+		CHECK(writeTestPNG("cdf_tests_png.png", image));
+		std::string error;
+		Image loaded;
+		CHECK(loadImage("cdf_tests_png.png", loaded, error));
+		CHECK(loaded.width == 3 && loaded.height == 2);
+		CHECK(loaded.rgba == image.rgba);
+		std::remove("cdf_tests_png.png");
+
+		// A truncated file is rejected, not decoded partially.
+		CHECK(writeTestPNG("cdf_tests_png.png", image));
+		truncateFile("cdf_tests_png.png");
+		CHECK(!loadPNG("cdf_tests_png.png", loaded, error));
+		CHECK(!error.empty());
+		std::remove("cdf_tests_png.png");
+	}
+
 int main()
 {
 	testExtractClusterNonSquareFactors();
@@ -336,6 +444,7 @@ int main()
 	testTGAReaderHonoursOrigin();
 	testTGAReaderRLE();
 	testDumpBufferDescriptor();
+	testPNGReader();
 	std::printf("cdf_tests: %d checks passed\n", g_checks);
 	return 0;
 }

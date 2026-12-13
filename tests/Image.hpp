@@ -59,6 +59,12 @@ struct Image
 // of 24 bit and greyscale files is 255. Returns false and fills _error when the file is unsupported.
 bool loadTGA(const std::string& _path, Image& _image, std::string& _error);
 
+// PNG (8 bits per channel, no interlacing; see PNG.cpp).
+bool loadPNG(const std::string& _path, Image& _image, std::string& _error);
+
+// Dispatches on the extension: .png, anything else is read as a TGA.
+bool loadImage(const std::string& _path, Image& _image, std::string& _error);
+
 // Uncompressed 32 bit TGA, origin top-left, 8 bits of alpha declared.
 bool saveTGA(const std::string& _path, const Image& _image, std::string& _error);
 

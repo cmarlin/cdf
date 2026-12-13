@@ -244,7 +244,8 @@ cmake --build build
 ```
 
 L'option `CDF_BUILD_TESTER` (activée par défaut) contrôle la construction du tester.
-C++11 requis. Pas d'en-tête précompilé : `stdafx.h` est inclus en tête de chaque
+C++11 requis. Les tests ont besoin de zlib (`find_package(ZLIB)`), pour le lecteur
+PNG du banc ; la bibliothèque et le tester n'ont aucune dépendance. Pas d'en-tête précompilé : `stdafx.h` est inclus en tête de chaque
 source, comme le font déjà les fichiers.
 
 **Visual Studio** : `CDF.sln` (Visual Studio Express 2012, toolset v110, Win32,
@@ -264,8 +265,14 @@ TGA 32 bits à origine en haut à gauche. Codes de retour : 0 succès, 1 usage,
 **Banc de mesure et tests** (`tests/`) : `cdf_bench` encode des images, décode les
 couches avec une réplique logicielle du shader de la démo (`Decoder.cpp`), calcule
 les métriques (`Metrics.cpp`) et compare le résultat avec `tests/baseline.txt`
-(empreinte des couches et métriques). Le corpus est synthétique (`Image.cpp`) et
-complété par `tests/data/patrick_star_512.tga`.
+(empreinte des couches et métriques). Le corpus est synthétique (`Image.cpp`) :
+formes simples et cas pièges, puis rendus de type vectoriel (deux couleurs, traits
+épais, antialiasés par suréchantillonnage 4×4) et cas hors contrat (dégradés). Il
+est complété par `docs/patrick_star_512.png`, l'image de référence du projet
+(tracé vectoriel `patrick_star.svg` rastérisé une fois en 512×512), dans les deux
+orientations. Aucune image de test n'est stockée en TGA : le banc lit lui-même les
+PNG (`tests/PNG.cpp`, 8 bits par canal, sans entrelacement) et accepte un PNG ou un
+TGA en ligne de commande.
 
 ```sh
 ctest --output-on-failure                               # non régression sur le corpus
@@ -426,6 +433,9 @@ l'encodeur.
 | `cross_texel`, `cross_cell` | 0,79 % | 0,01 % | 0,00 % | 27,9 / 29,3 dB |
 | `wheel5` | 3,24 % | 0,09 % | 0,00 % | 22,01 dB |
 | `rings` | 8,94 % | 0,05 % | 0,00 % | 18,13 dB |
+| `two_colours` (bande diagonale de 24 px) | 1,57 % | 0,03 % | 0,15 % | 26,58 dB |
+| `thick_strokes` (visage, traits de 10 à 12 px) | 3,24 % | 0,10 % | 0,47 % | 25,90 dB |
+| `gradient_linear`, `gradient_radial` (hors contrat) | 0,00 % | 0,00 % | 0,00 % / 1,39 % | 48,1 / 48,9 dB |
 | `noise` | 60,21 % | 0,00 % | 10,21 % | 10,89 dB |
 | `patrick` | 4,53 % | 0,29 % | 1,27 % | 24,07 dB |
 | `patrick_flipped` | 4,54 % | 0,29 % | 1,30 % | 24,11 dB |
@@ -443,6 +453,9 @@ Sur `patrick`, par couleur exacte de la source :
 | autres couleurs (pixels de contour) | 12,2 % | 30,9 % | 9,9 % |
 
 Faits mesurés :
+
+- Les dégradés ne produisent aucune erreur forte : l'interpolation bilinéaire des
+  couleurs reproduit un dégradé, seuls les bords des zones posent problème.
 
 - Les zones de couleur unie sont reproduites à moins de 0,2 % près ; l'essentiel
   des erreurs de `patrick` (31 %) se trouve sur les 12 % de pixels qui n'ont pas la

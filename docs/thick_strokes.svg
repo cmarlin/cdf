@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<!-- Corpus of the measurement bench: thick_strokes. Reference: tests/Image.cpp. -->
+<rect width="256" height="256" fill="#f0f0e6"/>
+<circle cx="128" cy="128" r="104" fill="#facd32"/>
+<circle cx="128" cy="128" r="98" fill="none" stroke="#141414" stroke-width="12"/>
+<path d="M 83 128 A 45 45 0 0 0 173 128" fill="none" stroke="#c81e1e" stroke-width="10" stroke-linecap="butt"/>
+<circle cx="92" cy="108" r="10" fill="#141414"/>
+<circle cx="164" cy="108" r="10" fill="#141414"/>
+</svg>

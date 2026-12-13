@@ -28,14 +28,17 @@ endif()
 # Measurement bench (ROADMAP 0.1), unit tests and non regression test.
 include(CTest)
 if(BUILD_TESTING)
+	find_package(ZLIB 1.2 REQUIRED)
 	add_executable(cdf_bench
 		tests/cdf_bench.cpp
 		tests/Decoder.cpp
 		tests/Image.cpp
 		tests/Metrics.cpp
+		tests/PNG.cpp
 	)
-	target_link_libraries(cdf_bench PRIVATE CDFLibrary)
-	target_compile_definitions(cdf_bench PRIVATE CDF_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+	target_link_libraries(cdf_bench PRIVATE CDFLibrary ZLIB::ZLIB)
+	# The reference image of the bench is the PNG of the documentation.
+	target_compile_definitions(cdf_bench PRIVATE CDF_DOCS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/docs")
 	add_test(NAME cdf_bench_regression
 		COMMAND cdf_bench --corpus --baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/baseline.txt)
 
@@ -44,8 +47,9 @@ if(BUILD_TESTING)
 			tests/unit_tests.cpp
 			tests/Image.cpp
 			CDFTester/DumpBuffer.cpp
+			tests/PNG.cpp
 		)
-		target_link_libraries(cdf_tests PRIVATE CDFLibrary)
+		target_link_libraries(cdf_tests PRIVATE CDFLibrary ZLIB::ZLIB)
 		target_include_directories(cdf_tests PRIVATE
 			${CMAKE_CURRENT_SOURCE_DIR}/CDFLibrary/src ${CMAKE_CURRENT_SOURCE_DIR}/CDFTester)
 		add_test(NAME cdf_unit_tests COMMAND cdf_tests)
