@@ -15,7 +15,7 @@ Vocabulaire :
 | **Zone** | ce qu'une couche dessine : un cluster, ou un cluster réuni aux pixels antialiasés de son contour (B2) |
 | **Couverture** | part d'un pixel couverte par sa zone (1 pour un pixel de zone, 0,5 à 1 pour un pixel de contour rattaché) |
 | **Couche / layer** | une texture LR ; regroupe un ensemble de clusters |
-| **Conflit** | deux clusters liés (voisins à l'échelle LR) affectés à la même couche |
+| **Conflit** | deux zones qui ont besoin d'un même texel et sont affectées à la même couche : ce texel mélange leurs champs, les pixels des deux zones dans les cellules concernées sont mal décodés (B4) |
 | **Distance** | distance euclidienne exacte (en pixels HR) du centre d'un texel à la frontière d'une couche, positive à l'intérieur (B3) |
 | **Morceau de frontière** | segment unitaire séparant un pixel d'une couche du pixel le plus proche qui n'en fait pas partie, déplacé par la couverture d'un pixel antialiasé (B3) |
 
@@ -57,9 +57,10 @@ InputData (RGBA8, W×H)                        OutputData (N × RGBA8, w×h), w 
  │  ├─2. couverture              extractCoverage()           Coverage.cpp
  │     pixels de contour (mélange de deux zones voisines) rattachés à la
  │     zone majoritaire ; → zoneIdHR (zones 0..Z−1) + coverageHR (0..255)
- ├─3. graphe de conflits       extractCluster()            ExtractCluster.cpp + VTCluster.hpp
- │     sommet = cluster, arc pondéré = co-présence dans deux tuiles LR voisines
- │     → ClusterGraph (vecteurs indexés par id de cluster)
+ ├─3. graphe de conflits       extractCellConflicts()      CellGraph.cpp + VTCluster.hpp
+ │     sommet = zone, arc pondéré = pixels mal décodés si deux zones partageant
+ │     un texel partagent une couche (modèle des cellules, B4)
+ │     → ClusterGraph (vecteurs indexés par id de zone)
  │
  ├─4. affectation aux couches  extractLayers()             ExtractLayer.cpp
  │     glouton : plus gros cluster d'abord, couche avec le moins de conflits
@@ -148,25 +149,43 @@ pixel non opaque, chaque pixel est composé sur cette couleur avant le
 découpage ; un pixel semi-transparent a alors la couleur d'un mélange et suit le
 traitement ci-dessus. Une image opaque n'est pas modifiée.
 
-### Étape 3 — graphe de conflits (`extractCluster`, `VTCluster.hpp`)
+### Étape 3 — graphe de conflits (`extractCellConflicts`, `CellGraph.cpp`, `VTCluster.hpp`)
 
-Pour chaque paire de tuiles LR adjacentes horizontalement ou verticalement, on
-compare les quatre **coins** de ces deux tuiles, c'est-à-dire des blocs HR de f×f
-pixels (4×4 pour f=4) pris en UL, UR, DL et DR. Quatre comparaisons par tuile :
-UL↔UR, UL↔DL, UL↔DR, DL↔UR. Pour chaque couple `(a, b)` avec `a` présent dans le
-premier bloc, `b` dans le second et `a ≠ b`, `ClusterGraph::addLink` ajoute 1 au poids de l'arc `a→b` et
-symétriquement `b→a`.
+Le graphe suit le modèle des **cellules** du décodeur (ROADMAP G1). Une cellule
+est le carré de pixels HR dont les centres sont compris entre quatre centres de
+texels voisins ; le décodeur ne lit que ces quatre texels pour dessiner un pixel
+(filtrage bilinéaire). Pour f = 4, la cellule d'indice p couvre les pixels
+`4p + 2 … 4p + 5` en x (idem en y) ; les cellules du bord (`p = −1` et
+`p = W_LR − 1`) sont rognées à l'image et lisent deux fois le texel de bord (le
+sampler sature les coordonnées).
 
-Un arc existe donc dès que deux clusters partagent un voisinage de texel : c'est
-précisément la condition pour que leurs champs de distance se chevauchent s'ils
-sont dans la même couche. Un cluster isolé dans ses tuiles n'a aucun arc.
+- **Texels d'une zone** : une zone présente dans une cellule a besoin des quatre
+  texels de cette cellule, dans sa couche. L'ensemble des
+  texels d'une zone est l'union de ceux des cellules où elle a un pixel (un
+  pixel de contour compte pour sa zone, B2).
+- **Arc** : deux zones sont liées quand leurs ensembles de texels se
+  rencontrent : sur une couche partagée, ce texel mélangerait leurs champs de
+  distance et leurs couleurs. **Poids** : pour chaque cellule, les pixels de
+  chacune de ses zones sont mal décodés si une autre zone ayant besoin d'un des
+  texels de la cellule partage sa couche ; le poids de l'arc est le nombre de
+  ces pixels pour le couple, chaque pixel compté une fois. Les arcs sont
+  symétriques : `addLink(a, b, n)` et `addLink(b, a, n)`.
+- **Zones de même couleur** : elles ne sont pas liées. Sur une couche partagée,
+  leurs champs fusionnent en un seul ensemble de pixels de la même couleur, qui
+  se décode correctement. C'est ce qui permet à un damier de tenir dans deux
+  couches et à une zone coupée en deux par un trait fin de revendiquer les deux
+  côtés.
+- Complexité : O(cellules × f² + Σ texels des zones + arcs) ; les zones d'une
+  cellule et les zones ayant besoin d'un texel sont recueillies avec une marque
+  par zone (O(1) par pixel et par consultation).
 
 Le graphe (`VTCluster.hpp`) est un `std::vector<std::vector<VTLink>>` : une entrée
-par id de cluster, avec la liste de ses arcs triée par voisin. Les ids étant
-consécutifs (0 à C−1, C = id max + 1), un cluster isolé a une entrée vide. Les ids
-distincts d'un bloc de f×f pixels sont collectés en O(1) par pixel à l'aide d'une
-marque par bloc (`_stamp`), au lieu d'un `find` linéaire. Complexité :
-O(tuiles × f² + arcs).
+par id de zone, avec la liste de ses arcs triée par voisin. Les ids étant
+consécutifs (0 à C−1), une zone isolée a une entrée vide.
+
+`ExtractCluster.cpp` (ancien graphe par co-présence dans des blocs de tuiles
+voisines, poids = nombre de cooccurrences) n'est plus appelé par le pipeline ;
+il est conservé pour les tests unitaires §6.1 et §6.7.
 
 ### Étape 4 — affectation aux couches (`extractLayers`, `ExtractLayer.cpp`)
 
@@ -310,7 +329,7 @@ rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 
 Deux chaînes de build coexistent, avec la même liste de sources pour la bibliothèque
 (`CDFLibrary.cpp`, `Coverage.cpp`, `DistanceField.cpp`, `ExtractCluster.cpp`,
-`ExtractLayer.cpp`, `FillArea.cpp`, `SplitColorToLayer.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
+`ExtractLayer.cpp`, `FillArea.cpp`, `SplitColorToLayer.cpp`, `CellGraph.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
 
 **CMake (Linux, macOS, Windows)** :
 

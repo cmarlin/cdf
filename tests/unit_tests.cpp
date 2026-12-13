@@ -9,6 +9,7 @@
 
 #include "CDFLibrary.h"
 #include "ExtractCluster.hpp"
+#include "CellGraph.hpp"
 #include "ExtractLayer.hpp"
 #include "FillArea.hpp"
 #include "Coverage.hpp"
@@ -46,6 +47,49 @@ namespace
 		CHECK(graph.hasLink(2, 0));
 		CHECK(graph.hasLink(2, 3));
 		CHECK(graph.hasLink(3, 2));
+	}
+
+	// B4: conflicts are counted on the cells of the decoder, in pixels that a
+	// shared layer would get wrong, and zones of the same colour do not
+	// conflict (their fields merge without error).
+	void testCellConflicts()
+	{
+		// 16x16 checkerboard of 4 pixel squares: zone ids in scan order.
+		Image image;
+		image.init(16, 16);
+		for(unsigned y = 0; y < 16; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+			{
+				const bool white = ((x / 4) + (y / 4)) & 1;
+				image.set(x, y, white ? 240 : 0, white ? 240 : 0, white ? 240 : 0);
+			}
+		std::vector<ClusterId> ids(16 * 16);
+		const unsigned zoneCount = tagCluster(&ids[0], &image.rgba[0], 16, 16, 0);
+		CHECK(zoneCount == 16);
+		const ClusterId black00 = ids[0], white10 = ids[4], black11 = ids[5 * 16 + 4];
+		const ClusterId white03 = ids[12 * 16], white30 = ids[12];   // squares (0,3) and (3,0)
+		ClusterGraph graph;
+		extractCellConflicts(graph, 4, 4, ids, &image.rgba[0], 16, 16);
+		CHECK(graph.size() == 16);
+		CHECK(graph.hasLink(black00, white10));     // side by side: they share texels
+		CHECK(graph.hasLink(white10, black00));
+		CHECK(!graph.hasLink(black00, black11));    // same colour on a diagonal: no conflict
+		CHECK(!graph.hasLink(white10, white03));    // same colour, no shared texel
+		CHECK(!graph.hasLink(black00, white30));    // no shared texel: two texels apart
+		// black00 needs the texels 0 and 1 in x, white10 the texels 0 to 2 (its
+		// pixels 6 and 7 lie in the cell of texels 1 and 2): every cell of either
+		// square holds a texel the other needs, so a shared layer would get all
+		// 16 + 16 pixels wrong.
+		unsigned weight = 0;
+		for(size_t i = 0; i < graph.links(black00).size(); ++i)
+			if(graph.links(black00)[i].m_to == white10)
+				weight = graph.links(black00)[i].m_count;
+		CHECK(weight == 32);
+		// Two layers are enough for a checkerboard.
+		std::vector<LayerId> layerOf;
+		CHECK(extractLayers(layerOf, 2, graph) == 0);
+		CHECK(layerOf[black00] != layerOf[white10]);
+		CHECK(layerOf[black00] == layerOf[black11]);
 	}
 
 	// §6.7: clusters meeting only along the last row of tiles must be linked.
@@ -540,6 +584,7 @@ int main()
 {
 	testExtractClusterNonSquareFactors();
 	testExtractClusterLastRowAndColumn();
+	testCellConflicts();
 	testEncodeOneTexelOutput();
 	testEncodeRejectsInvalidParameters();
 	testSumOfConflictsCountsEachPairOnce();

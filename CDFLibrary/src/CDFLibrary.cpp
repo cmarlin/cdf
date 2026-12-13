@@ -3,7 +3,7 @@
 #include "../CDFLibrary.h"
 
 #include "VTCluster.hpp"
-#include "ExtractCluster.hpp"
+#include "CellGraph.hpp"
 #include "FillArea.hpp"
 #include "SplitColorToLayer.hpp"
 #include "ExtractLayer.hpp"
@@ -155,7 +155,7 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 
 	printf("extract clusters...\n");
 	ClusterGraph clusterGraph;
-	extractCluster(clusterGraph, widthLR, heightLR, clusterIdHR, widthHR, heightHR);
+	extractCellConflicts(clusterGraph, widthLR, heightLR, clusterIdHR, inDataHR, widthHR, heightHR);
 	// A cluster without any neighbour (isolated tile, single texel output, uniform
 	// image) has no link: the graph still holds a node for it, so that it gets a layer.
 	printf("extract clusters done\n");

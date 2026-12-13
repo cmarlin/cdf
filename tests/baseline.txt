@@ -21,26 +21,26 @@ weak 0.7812
 holes 0.0000
 psnr 38.5365
 [checker8] f=4 N=3
-hash c13b3c06537bb563
-strong 21.2860
-strongNoBand 0.0000
-weak 0.0000
-holes 2.9327
-psnr 12.7283
+hash 878464d051ca6614
+strong 21.7667
+strongNoBand 0.0027
+weak 0.7751
+holes 0.3632
+psnr 11.7620
 [lines_h] f=4 N=3
-hash 9d35bd11a3d6d2d5
-strong 2.6184
+hash afa60dbe7d3aa537
+strong 2.3254
 strongNoBand 0.0000
-weak 0.2975
-holes 1.5503
-psnr 26.0528
+weak 1.1536
+holes 0.0000
+psnr 25.7722
 [lines_diag] f=4 N=3
-hash 0e78bdd30101d296
-strong 12.5549
-strongNoBand 0.0538
-weak 1.6998
-holes 15.2359
-psnr 16.7761
+hash 03077bd0a10a44ed
+strong 12.5824
+strongNoBand 0.0512
+weak 11.3602
+holes 0.0000
+psnr 18.4856
 [cross_texel] f=4 N=3
 hash 03aa01e7a22d1868
 strong 0.7874
@@ -70,23 +70,23 @@ weak 1.6479
 holes 0.0000
 psnr 19.5752
 [noise] f=4 N=3
-hash dd2d53853b3ebbcb
-strong 59.5764
+hash bc9d5c82ba10fb35
+strong 59.7046
 strongNoBand 0.0000
-weak 27.1301
-holes 28.9490
-psnr 9.9541
+weak 26.6235
+holes 28.4302
+psnr 10.0195
 [patrick] f=4 N=3
-hash 437b4ae8a7737a63
-strong 3.7125
-strongNoBand 0.1729
-weak 4.2557
-holes 2.4090
-psnr 24.1132
+hash 1ecf6b0fbc3ecdc3
+strong 3.6510
+strongNoBand 0.1767
+weak 4.1809
+holes 2.3312
+psnr 24.2352
 [patrick_flipped] f=4 N=3
-hash ce6d859336402b39
-strong 3.7128
-strongNoBand 0.2027
-weak 4.4853
-holes 2.5101
-psnr 24.4073
+hash 4b9ba182cb2f212b
+strong 3.5618
+strongNoBand 0.1819
+weak 4.2538
+holes 2.3022
+psnr 24.5982
