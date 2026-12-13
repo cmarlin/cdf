@@ -775,6 +775,101 @@ static bool samePixel(const uint8_t* _a, const uint8_t* _b)
 		CHECK(!greedyLayerOf(layerOf, &image.rgba[0], 24, 24, 5, 2));
 	}
 
+	// Wheel: a hub (zone 0, r < 6) surrounded by S sectors (zones 1..S,
+	// 6 <= r < 20) and a background (zone S + 1), 64 x 64. Every window
+	// sees at most three zones (hub, two sectors, or two sectors and the
+	// background). The sectors around the hub form a cycle of pairwise
+	// adjacent zones: the cells where the hub meets two sectors hold three
+	// zones and force three distinct layers, so the sectors need two
+	// layers when the cycle is even (N = 3 suffices: sectors alternate,
+	// the hub and the background take the third one) and three when it is
+	// odd, which leaves none for the hub: N = 4 is then needed (ROADMAP
+	// G5 counter-example on K = N - 1). Started with the identity
+	// projection (zone q in layer q % N), the even wheel is solved with
+	// every cell verified, the odd one is unsolvable at N = 3 (exhaustive
+	// search, irreducible kernel, conflict area around the hub) and
+	// solved at N = 4.
+	std::vector<int> wheelZoneMap(unsigned _sectors)
+	{
+		std::vector<int> zones(64 * 64, 0);
+		for(unsigned y = 0; y < 64; ++y)
+			for(unsigned x = 0; x < 64; ++x)
+			{
+				const double dx = x + 0.5 - 32, dy = y + 0.5 - 32;
+				const double r = std::sqrt(dx * dx + dy * dy);
+				int z = (int)_sectors + 1;
+				if(r < 6)
+					z = 0;
+				else if(r < 20)
+				{
+					double a = std::atan2(dy, dx);
+					if(a < 0)
+						a += 2 * 3.14159265358979323846;
+					z = 1 + (int)(a / (2 * 3.14159265358979323846) * _sectors) % (int)_sectors;
+				}
+				zones[y * 64 + x] = z;
+			}
+		return zones;
+	}
+
+	void testCellSolverWheel()
+	{
+		CellSolverSettings settings;
+		settings.factor = 4;
+		settings.checkShape = false;
+		// The contradiction spans the ring of sectors around the hub (an
+		// area of about 300 cells): the default growth limit (256) would
+		// stop the search and report the component as limited, not unsolvable.
+		settings.maxGrownCells = 4096;
+		for(unsigned sectors = 3; sectors <= 5; ++sectors)
+		{
+			CellProblem problem;
+			CellSolverReport report;
+			std::vector<int> owners;
+			const unsigned zoneCount = sectors + 2;
+			settings.layers = 3;
+			CHECK(buildCellProblem(problem, wheelZoneMap(sectors), 64, 64, zoneCount, settings));
+			std::vector<unsigned> layerOf(zoneCount);
+			for(unsigned z = 0; z < zoneCount; ++z)
+				layerOf[z] = z % 3;
+			CHECK(solveCells(report, owners, problem, layerOf, settings));
+			CHECK(report.initialConflictCells > 0);
+			if(sectors % 2 == 0)
+			{
+				CHECK(report.solved());
+				CHECK(report.kernels.empty());
+				CHECK(violatingCells(problem, owners, settings) == 0);
+				continue;
+			}
+			CHECK(!report.solved());
+			CHECK(report.unsolvableComponents >= 1);
+			CHECK(report.limitedComponents == 0);
+			CHECK(report.kernels.size() == report.unsolvableComponents);
+			for(size_t k = 0; k < report.kernels.size(); ++k)
+			{
+				CHECK(report.kernels[k].irreducible);
+				CHECK(!report.kernels[k].cells.empty());
+				CHECK(report.kernels[k].area.size() >= report.kernels[k].cells.size());
+			}
+			// Two layers are not enough either (three zones in a cell).
+			settings.layers = 2;
+			CHECK(buildCellProblem(problem, wheelZoneMap(sectors), 64, 64, zoneCount, settings));
+			for(unsigned z = 0; z < zoneCount; ++z)
+				layerOf[z] = z % 2;
+			CHECK(solveCells(report, owners, problem, layerOf, settings));
+			CHECK(!report.solved());
+			// Four layers solve the odd wheel, every cell verified.
+			settings.layers = 4;
+			CHECK(buildCellProblem(problem, wheelZoneMap(sectors), 64, 64, zoneCount, settings));
+			for(unsigned z = 0; z < zoneCount; ++z)
+				layerOf[z] = z % 4;
+			CHECK(solveCells(report, owners, problem, layerOf, settings));
+			CHECK(report.solved());
+			CHECK(violatingCells(problem, owners, settings) == 0);
+			settings.layers = 3;
+		}
+	}
+
 int main()
 {
 	testExtractClusterNonSquareFactors();
@@ -795,6 +890,7 @@ int main()
 	testCellSolverCrossOnCellBoundary();
 	testCellSolverYJunction();
 	testCellSolverGreedyLayerOf();
+	testCellSolverWheel();
 	std::printf("cdf_tests: %d checks passed\n", g_checks);
 	return 0;
 }

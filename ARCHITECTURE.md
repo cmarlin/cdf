@@ -492,9 +492,12 @@ du document (§3 et §8), projette la table `owner(k, t)` (un texel n'appartient
 qu'à une zone pour laquelle il est actif), relève les cellules en conflit,
 résout exactement chaque composante en conflit par recherche avec retour
 arrière (fermeture 3 × 3 de la condition (d), croissance et relâchement des
-cellules voisines, revérification des règles après chaque choix) et réduit les
-composantes insolubles en un noyau de conflit irréductible. La recherche est
-bornée (pas, cellules ajoutées) et les composantes qui dépassent la borne sont
-déclarées telles. Les tests unitaires vérifient des cas construits à la main
-(bandes, croix, jonction en Y, règle (b)). L'écriture des textures à partir de
+cellules voisines, revérification des règles après chaque choix). Une
+composante insoluble est réduite en un noyau irréductible (cellules dont les
+contraintes seules sont contradictoires) et son aire de conflit (cellules
+touchées par la recherche à son impasse la plus profonde) est rapportée pour
+la correction des zones (G6). La recherche est bornée (pas, cellules ajoutées)
+et les composantes qui dépassent la borne sont déclarées telles. Les tests
+unitaires vérifient des cas construits à la main (bandes, croix, jonction en
+Y, roues paires et impaires, règle (b)). L'écriture des textures à partir de
 la table n'est pas faite : elle dépend de B3.

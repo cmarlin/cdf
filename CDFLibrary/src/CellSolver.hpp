@@ -45,6 +45,7 @@ struct CellProblem
 	// Activity: active[texel * zoneCount + zone] is 1 when the texel is active
 	// for the zone (zone in the texel domain).
 	std::vector<uint8_t> active;
+	std::vector<unsigned> activeCount;    // per texel: number of zones it is active for
 	std::vector<unsigned> cellZoneOffset;  // prefix sums of cellZones sizes (cache of rule (b) below)
 	mutable std::vector<int8_t> shapeOk;    // per (cell, position in S(C)): 0 unknown, 1 passes (b), 2 fails
 
@@ -55,7 +56,10 @@ struct CellProblem
 
 struct Kernel
 {
-	std::vector<unsigned> cells;   // cell indices, in raster order
+	std::vector<unsigned> cells;   // irreducible kernel: cell indices, in raster order
+	std::vector<unsigned> area;    // conflict area: every cell the exhaustive search had
+	                               // touched (component and grown cells) at its deepest
+	                               // dead end; where the contradiction actually lives
 	bool irreducible;              // false when the reduction was not run or not finished
 	bool searchLimited;            // the search gave up on the component
 };

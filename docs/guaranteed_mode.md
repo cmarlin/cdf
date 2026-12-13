@@ -415,61 +415,79 @@ couche : uniforme de l'une des zones offertes, ou mixte. Sont offertes les
 zones de `S(C)` puis les zones actives en un coin de `C` (une cellule peut
 devoir être uniforme d'une zone absente, transparente pour elle, parce qu'un
 voisin le impose), en écartant celles qui échouent à (b) si la règle est
-activée. Poser `U_Z` dans la couche `k` :
+activée. Deux conditions nécessaires sont vérifiées avant toute propagation :
+une cellule qui contient plus de `N` zones, ou qui a un coin actif pour plus de
+`N` zones, est insoluble par (a) et (d) seules. Poser `U_Z` dans la couche
+`k` :
 
-- écrit `owner(k, t) = Z` sur les coins actifs pour `Z`, et exige qu'aucun coin
-  inactif pour `Z` ne soit propriété d'une autre zone ;
+- écrit `owner(k, t) = Z` sur les coins actifs pour `Z` ;
 - propage la **fermeture** de (d) : autour d'un texel actif pour `Z` ainsi
   possédé, les quatre cellules sont uniformes de `Z` dans la couche `k` ;
   une cellule hors de la composante devient une variable (**croissance**) et
   les propriétaires que ses couches uniformes initiales réclamaient sont
   relâchés, sauf si une autre cellule uniforme autour du texel les impose
   encore ;
-- si un coin inactif pour `Z` est possédé par `Z'`, les cellules autour
-  uniformes de `Z'` dans cette couche et hors de la composante sont
-  **relâchées** (elles deviennent des variables, servies ailleurs) ; une
-  cellule de la composante déjà affectée, ou fixée pour la réduction du noyau,
-  rend le choix impossible.
+- si un coin inactif pour `Z` est possédé par `Z'` dans cette couche, ce
+  propriétaire ne peut rester : les cellules autour uniformes de `Z'` dans
+  cette couche sont **relâchées** (elles deviennent des variables, servies
+  peut-être dans une autre couche) ; une cellule déjà affectée de la
+  composante (ou par la fermeture de ce choix) rend le choix impossible.
 
-Poser « mixte » met les coins à `∅`, sauf ceux qu'une cellule voisine
-uniforme impose. Après chaque choix, toute cellule entièrement affectée dont les
-règles ont pu changer (autour des texels modifiés, autour des cellules
-modifiées, et leurs voisines) est revérifiée par (a), (b), (c), (d) ; un choix
-accepté suivi d'un échec plus bas est annulé avant le choix suivant. La
-recherche est donc exacte sur la composante et sa fermeture ; elle est
+Poser « mixte » met les coins à `∅` ; une cellule voisine uniforme, dans cette
+couche, d'une zone active en ce coin a besoin du coin et est **relâchée** de la
+même façon (variable, ou choix impossible si elle est déjà affectée). Après
+chaque choix, toute cellule entièrement affectée dont les règles ont pu changer
+(autour des texels modifiés, autour des cellules modifiées, et leurs voisines)
+est revérifiée par (a), (b), (c), (d), sauf une cellule hors de la composante
+qui violait déjà la règle sur la table de référence : elle appartient à une
+autre composante, résolue ensuite à partir de la table produite par celle-ci.
+Un choix accepté suivi d'un échec plus bas est annulé avant le choix suivant.
+La recherche est donc exacte sur la composante et sa fermeture ; elle est
 exponentielle dans le pire cas et bornée par deux limites (nombre de pas, nombre
 de cellules ajoutées par croissance ou relâchement, 256 par défaut) : une
-composante qui en dépasse une est déclarée **bornée** (non résolue, sans noyau).
+composante qui en dépasse une est déclarée **bornée** (non résolue, sans noyau
+réduit). Une solution est acceptée seulement si, cellule par cellule, elle
+satisfait les règles ; les tests vérifient en plus la table finale sur toutes
+les cellules.
 
 **Cas construits** (24 × 24, `f = 4`, sans la règle (b) sauf mention) :
 
 | Cas | Projection initiale | Résultat |
 |---|---|---|
 | Trois bandes verticales (frontières sur les centres des texels, actifs pour les deux zones qu'ils séparent), `N = 2` | zones 0 et 2 en couche 0 | aucun conflit ; chaque texel frontière appartient à une zone par couche |
-| Croix dont le croisement est le centre du texel (2, 2), actif pour les 4 zones | zones 0 et 1 en couche 0 (conflit) | `N = 4` : résolu (103 pas), le texel central appartient aux 4 zones dans 4 couches distinctes ; `N = 3` : insoluble, noyau irréductible |
+| Croix dont le croisement est le centre du texel (2, 2), actif pour les 4 zones | zones 0 et 1 en couche 0 (conflit) | `N = 4` : résolu, le texel central appartient aux 4 zones dans 4 couches distinctes ; `N = 3` : insoluble, noyau irréductible |
 | Croix dont le croisement est le centre de la cellule (texel (2, 2) partagé par les 4 zones) | une zone par couche | `N = 4` : aucun conflit ; `N = 3` : insoluble |
 | Jonction en Y : deux zones au-dessus, tige de 4 pixels (zone 2) ; les cellules de la tige sont prises entre un texel actif pour {0, 2} et un texel actif pour {1, 2} | zones 0 et 1 en couche 0 (conflit) | `N = 3` : résolu ; `N = 2` : insoluble (trois couches distinctes imposées) |
 | Croix avec la règle (b), `N = 4` | une zone par couche | insoluble : les 4 cellules du croisement échouent à (b) (angle droit vif, cf. R1) |
+| Roue (64 × 64) : moyeu `r < 6`, `S` secteurs `6 ≤ r < 20`, fond ; le moyeu et deux secteurs se rencontrent dans des cellules de trois zones le long de chaque rayon | zone `q` en couche `q % N` | `S = 4` : `N = 3` résolu (les secteurs alternent entre deux couches, moyeu et fond prennent la troisième) ; `S = 3` et `S = 5` : `N = 3` insoluble (cycle impair de secteurs deux à deux adjacents autour du moyeu, §11.1), noyau irréductible dont l'aire de conflit fait le tour du moyeu, `N = 4` résolu |
 
 **Sur une image réelle.** `patrick_star_512.tga` avec la segmentation de
 remplacement (§9, 13 556 zones) : 2 608 cellules en conflit en 12 composantes,
-`N = 3` : 3 composantes insolubles et 9 bornées, 0,14 s ; `N = 4` : 11 bornées,
-0,17 s. Les composantes sont vastes (des centaines de cellules) car la
-segmentation de remplacement crée des zones d'un pixel de large autour de
-chaque contour, que la fermeture relie sur de longues distances ; la mesure
-sera refaite avec les zones B1/B2.
+`N = 3` : 11 composantes insolubles et 1 bornée, 1,1 s ; `N = 4` : 10
+insolubles et 1 bornée, 1,3 s. Les composantes insolubles viennent de la
+segmentation de remplacement (bandes d'un pixel de large autour de chaque
+contour, plus de `N` zones dans une cellule) ; la mesure sera refaite avec les
+zones B1/B2.
 
-**Noyau de conflit.** Si une composante n'a pas de solution, le solveur
-renvoie son **noyau** : un ensemble de cellules dont les contraintes, à elles
-seules avec toutes les autres cellules en conflit fixées à leur état initial,
-sont contradictoires. Il est obtenu en retirant les cellules une à une et en
-résolvant à nouveau : une cellule retirée qui laisse le problème insatisfaisable
-est ôtée du noyau. Le noyau est **irréductible** (retirer une cellule de plus le
-rend satisfaisable pour l'ordre essayé), pas minimal en nombre de cellules.
-La réduction n'est tentée que pour les composantes d'au plus 32 cellules
-(`maxKernelCells`) ; sinon le noyau est la composante entière et le rapport
-l'indique. Le noyau sert à la correction (G6) : les zones des cellules du noyau
-sont celles qu'il faut fusionner ou épaissir.
+**Noyau et aire de conflit.** Si une composante n'a pas de solution, le solveur
+renvoie deux ensembles de cellules. Le **noyau** est un ensemble de cellules
+dont les contraintes, à elles seules, sont contradictoires : la recherche échoue
+sur ce sous-ensemble même quand toutes les autres cellules restent libres
+(hors composante, elles gardent leur état initial, mais la fermeture peut les
+faire croître comme pour toute solution). Fixer les autres cellules en conflit
+à leur état initial, qui viole les règles, ne prouverait rien : c'est pourquoi
+la réduction teste le sous-ensemble seul. Elle retire les cellules une à une et
+recherche à nouveau : une cellule retirée qui laisse encore le sous-ensemble
+insoluble est ôtée du noyau ; le noyau est **irréductible** (retirer une
+cellule de plus le rend satisfaisable), pas minimal en nombre de cellules, et
+se réduit souvent à une seule cellule dont chaque affectation se propage
+jusqu'à la contradiction (cycle impair du §11.1). Le rapport donne donc aussi
+l'**aire de conflit** : toutes les cellules (de la composante ou ajoutées par
+croissance) que la recherche exhaustive avait touchées au moment de son
+impasse la plus profonde ; c'est elle qui localise le défaut pour la
+correction (G6). La réduction n'est tentée que pour les composantes d'au plus
+32 cellules (`maxKernelCells`) ; sinon le noyau est la composante entière et
+le rapport l'indique (`irreducible = false`).
 
 **Sortie.** La table `owner(k, t)` et un rapport (`CellSolverReport`) :
 cellules, cellules en conflit par règle, composantes, composantes résolues,
@@ -554,8 +572,8 @@ Lecture :
 |---|---|
 | G1 Modèle | Ce document |
 | G3 Vérificateur | Livré : `CDFLibrary/src/Verify.cpp`, `tools/cdf_verify.cpp`, tests dans `tests/unit_tests.cpp` et `ctest` (`cdf_verify_patrick`), rapport du corpus au §9. Segmentation des zones : placeholder (§9) |
-| G4 Solveur | Livré : `CDFLibrary/src/CellSolver.{hpp,cpp}`, tests sur cas construits dans `tests/unit_tests.cpp`, modèle et mesures au §8. Écriture des textures non faite (B3). Projection initiale : glouton actuel (B5 à venir) |
-| G5 Mesures | Livré : §11. `N_min = K_min` sur tous les cas pièges ; (b) à 0,5 px plus stricte que R1 sur les coins arrondis ; contrat publié inchangé (`K = N − 1`, `d = f√2`) |
+| G4 Solveur | Livré : `CDFLibrary/src/CellSolver.{hpp,cpp}`, tests sur cas construits dans `tests/unit_tests.cpp` (bandes, croix, jonction en Y, roues), modèle et mesures au §8. Recherche exhaustive par composante, noyau irréductible et aire de conflit. Écriture des textures non faite (B3). Projection initiale : glouton actuel (B5 à venir) |
+| G5 Mesures | Livré : §11. `N_min = K_min` sur les cas pièges de base, mais `N_min = K_min + 1` sur le contre-exemple de la ROADMAP (roue à nombre impair de secteurs) : la marge `K = N − 1` est justifiée ; (b) à 0,5 px plus stricte que R1 sur les coins arrondis ; contrat publié inchangé (`K = N − 1`, `d = f√2`) |
 
 ---
 
@@ -583,18 +601,54 @@ les composantes.
 | Damier 4 px, 2 zones | 2 | 2 | 1 | 0 |
 | Anneaux concentriques de 4 px, 2 zones | 2 | 2 | 1 | 0 |
 
-Sur tous ces cas, `N_min = K_min` : le solveur n'a pas besoin de marge, et à
+Sur ces cas, `N_min = K_min` : le solveur n'a pas besoin de marge, et à
 `N = K_min` la projection une-zone-par-couche est déjà une solution. Avec la
 règle (b), aucun `N` ne suffit pour la croix (les quatre cellules du
-croisement échouent à (b), §8). Le contrat prudent `K = N − 1` est donc
-**conservé** : les mesures ne justifient ni de le relâcher (les cas pièges
-n'exercent ni les changements de couche du §6 ni la marge de la dernière
-couche (c)) ni de le durcir. Sur le corpus synthétique (zones de remplacement,
-`N = 3`) : `disk`, `flag`, `wheel5`, `lines_h` n'ont aucune cellule en conflit
-(`K_min = 2`) ; `checker8` (`K_min = 4`) a 961 composantes d'une cellule,
-toutes insolubles ; `cross_texel` et `cross_cell` (`K_min = 4`) sont insolubles
-à `N = 3` (composante bornée par la croissance, cf. §8) ; `rings` (anneaux de
-4 px, trop fins pour R1 à `d = f√2`) a 4 composantes insolubles par (c).
+croisement échouent à (b), §8).
+
+**Le contre-exemple de la ROADMAP : la roue.** Une roue (64 × 64, `f = 4`) :
+moyeu de rayon 6 (zone 0), `S` secteurs entre les rayons 6 et 20 (zones 1 à
+`S`), fond (zone `S + 1`). Toute fenêtre de texels voit au plus trois zones
+(`K_min = 3` pour `S ≤ 5`, 4 pour `S ≥ 6` où le moyeu est adjacent à trois
+secteurs étroits dans une même fenêtre). Mais les secteurs sont deux à deux
+adjacents autour du moyeu : le long de chaque rayon, les cellules où le moyeu
+rencontre deux secteurs contiennent trois zones, qui occupent trois couches
+deux à deux distinctes. Les secteurs forment donc un cycle à colorier avec
+deux couches (la troisième étant prise par le moyeu, qui touche tous les
+secteurs) :
+
+| `S` | `K_min` | `N = 2` | `N = 3` | `N = 4` |
+|---|---|---|---|---|
+| 3 | 3 | insoluble | **insoluble** (recherche exhaustive, 3 350 pas ; noyau d'une cellule, aire de conflit de 283 cellules autour du moyeu) | résolu |
+| 4 | 3 | insoluble | résolu (294 pas : secteurs 1 et 3 en couche 1, secteurs 2 et 4 en couche 0, moyeu et fond en couche 2) | résolu |
+| 5 | 3 | insoluble | **insoluble** (8 768 pas ; aire de conflit de 275 cellules) | résolu |
+| 6 | 4 | insoluble | insoluble (`K_min = 4`) | résolu |
+| 7 | 4 | insoluble | insoluble (`K_min = 4`) | résolu |
+
+Un nombre **impair** de secteurs ne se colorie pas avec deux couches : il faut
+`N = 4 = K_min + 1`, bien qu'aucune fenêtre ne voie plus de trois zones. C'est
+exactement le contre-exemple cité par la ROADMAP pour `K = N − 1`, et la
+mesure le **confirme** : la marge d'une couche est nécessaire pour les
+changements de couche autour d'une zone entourée d'un cycle impair de voisines
+(§6). Le contrat `K = N − 1` est donc **conservé**, et ces cas justifient en
+outre qu'on ne le relâche pas ; les mesurer exige une limite de croissance
+plus grande que la valeur par défaut (256 cellules), l'aire du cycle dépassant
+250 cellules.
+
+Sur le corpus synthétique (zones de remplacement, `N = 3`, sans la règle (b)) :
+`disk`, `flag`, `wheel5`, `lines_h` n'ont aucune cellule en conflit (`K_min =
+2`) ; `checker8` (`K_min = 4`) a 961 composantes d'une cellule, toutes
+insolubles (quatre zones dans une cellule, 1,7 s) ; `cross_texel` et
+`cross_cell` (`K_min = 4`) sont insolubles à `N = 3` (texel actif pour quatre
+zones, cellule de quatre zones) ; `rings` (anneaux de 4 px, trop fins pour R1
+à `d = f√2`) a 4 composantes insolubles par (c) ; `lines_diag` (lignes
+diagonales d'un pixel) a 19 composantes insolubles (zones trop fines : plus de
+`N` zones dans une cellule) ; `noise` a toutes ses cellules en conflit,
+insolubles pour la même raison. Sur `patrick_star_512.tga` (zones de
+remplacement) : `N = 3`, 2 608 cellules en conflit en 12 composantes, 11
+insolubles et 1 bornée ; `N = 4`, 10 insolubles et 1 bornée (bandes d'un pixel
+de la segmentation de remplacement). Ces chiffres seront à reprendre avec les
+zones B1/B2.
 
 ### 11.2. `d`, la règle (b) et les coins
 

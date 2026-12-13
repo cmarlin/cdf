@@ -128,6 +128,7 @@ bool buildCellProblem(CellProblem& _problem, const std::vector<int>& _zoneOf, un
 	// Activity of every texel for the zones of its domain: active when the
 	// centre is within beta of the square of a pixel of the zone.
 	_problem.active.assign((size_t)tw * th * _zoneCount, 0);
+	_problem.activeCount.assign((size_t)tw * th, 0);
 	const double beta = _settings.activityRadius;
 	const int reach = (int)std::floor(beta + 1.0);
 	for(unsigned j = 0; j < th; ++j)
@@ -154,7 +155,10 @@ bool buildCellProblem(CellProblem& _problem, const std::vector<int>& _zoneOf, un
 						if(zones[k] != z || _problem.active[(size_t)t * _zoneCount + z])
 							continue;
 						if(pointToPixelSquared(cx, cy, x, y) <= beta * beta + 1e-9)
+						{
 							_problem.active[(size_t)t * _zoneCount + z] = 1;
+							++_problem.activeCount[t];
+						}
 					}
 				}
 			}
@@ -378,17 +382,19 @@ namespace
 		const CellSolverSettings& settings;
 		std::vector<int> owners;              // current owner table
 		std::vector<int> state;               // cellW * cellH * N: kUnassigned, kMixed or a zone
-		std::vector<int> initialState;        // same, from the initial table (fixed outside the component)
+		std::vector<int> initialState;        // same, from the initial table (kept by the cells outside the component)
 		std::vector<unsigned> cells;          // component cells in raster order
-		std::vector<int> position;            // per cell: index in cells, -1 when fixed
+		std::vector<int> position;            // per cell: index in cells, -1 outside the component
 		std::vector<std::pair<size_t, int> > ownerLog, stateLog;
 		std::vector<unsigned> grown;           // cells added to the component by the closure (to undo)
-		std::vector<unsigned char> fixed;      // per cell: 1 when the cell must keep its initial state (conflict cell outside the subset)
+		std::vector<unsigned char> wasConflict; // per cell: violating on the reference table (another component's business)
 		unsigned steps;
 		bool limited;
+		size_t deepest;                  // largest index reached by the search
+		std::vector<unsigned> area;     // cells touched at that point (conflict area)
 
 		Search(const CellProblem& _problem, const CellSolverSettings& _settings, const std::vector<int>& _initialOwners)
-		    : problem(_problem), settings(_settings), owners(_initialOwners), limited(false), steps(0) {}
+		    : problem(_problem), settings(_settings), owners(_initialOwners), limited(false), steps(0), deepest(0) {}
 
 		size_t cellCount() const { return (size_t)problem.cellW * problem.cellH; }
 		size_t stateIndex(unsigned _cell, unsigned _layer) const { return (size_t)_layer * problem.cellW * problem.cellH + _cell; }
@@ -419,13 +425,13 @@ namespace
 
 		// Sets the layer of a cell to the uniform zone, with the 3 x 3 closure
 		// of (d): an active corner forces the same state on the three other
-		// cells around it (fixed cells must already have it).
+		// cells around it (a cell already decided must have it).
 		bool forceUniform(unsigned _cell, unsigned _layer, int _zone);
 		bool setMixed(unsigned _cell, unsigned _layer);
 		bool apply(unsigned _cell, const std::vector<int>& _choice, const std::vector<unsigned>& _layersToAssign);
 		void undo(size_t _ownerMark, size_t _stateMark, size_t _grownMark);
 		bool dfs(size_t _index);
-		bool run(const std::vector<unsigned>& _cells, const std::vector<unsigned char>& _fixed);
+		bool run(const std::vector<unsigned>& _cells);
 	};
 
 	bool Search::fullyAssigned(unsigned _cell) const
@@ -454,12 +460,13 @@ namespace
 			const size_t oi = ownerIndex(_layer, t);
 			if(!problem.isActive(t, (unsigned)_zone))
 			{
-				// Inactive for the zone: transparent, so it must not carry
-				// another zone (which would be visible there). The cells
-				// around that are uniform of the owning zone in this layer
-				// are released (they become variables and will be served
-				// elsewhere); a cell of the component or fixed for the
-				// reduction makes the choice impossible.
+				// Inactive for the zone: transparent, so the corner must not
+				// carry another zone in this layer (visible there). The cells
+				// around that are uniform, in this layer, of the owner need
+				// the corner when it is active for them: they cannot keep
+				// their state. A cell already decided (component or closure
+				// of this choice) makes the choice impossible; any other cell
+				// becomes a variable and is assigned again, in another layer.
 				const int other = owners[oi];
 				if(other < 0)
 					continue;
@@ -470,17 +477,19 @@ namespace
 						if(ci < 0 || cj < 0 || ci >= (int)cw || cj >= (int)ch)
 							continue;
 						const unsigned d = problem.cellIndex((unsigned)ci, (unsigned)cj);
-						if(state[stateIndex(d, _layer)] != other)
+						if(d == _cell || state[stateIndex(d, _layer)] != other)
 							continue;
-						if(position[d] >= 0 || fixed[d])
-						{
+						if(position[d] >= 0)
 							return false;
-						}
 						growCell(d);
 					}
+				// No cell imposes the owner any more (an owner without a
+				// uniform cell around it is a leftover): the corner belongs
+				// to nobody.
 				if(owners[oi] >= 0)
 				{
-					return false;
+					ownerLog.push_back(std::make_pair(oi, owners[oi]));
+					owners[oi] = kNoOwner;
 				}
 				continue;
 			}
@@ -506,8 +515,6 @@ namespace
 					{
 						if(state[stateIndex(d, _layer)] == _zone)
 							continue;
-						if(fixed[d])
-							return false;
 						// The component grows along the closure: the cell
 						// becomes a variable and is forced like the others.
 						growCell(d);
@@ -542,7 +549,7 @@ namespace
 		}
 		// Every fully assigned cell whose rules may have changed must satisfy
 		// them: the cells around the texels whose owner changed, the cells
-		// whose state changed, and their 8 neighbours (a fixed cell can
+		// whose state changed, and their 8 neighbours (a decided cell can
 		// become uniform, or stop being so, when a shared texel is claimed).
 		const unsigned cw = problem.cellW, ch = problem.cellH;
 		const unsigned tw = problem.texW, th = problem.texH;
@@ -566,6 +573,11 @@ namespace
 			const unsigned n = recheck[i];
 			if(!fullyAssigned(n))
 				continue;   // not yet decided: checked when it is
+			// A cell outside the component that was already violating on
+			// the reference table belongs to another component: it is
+			// solved after this one, from the table this one produces.
+			if(position[n] < 0 && wasConflict[n])
+				continue;
 			if(checkCellRules(problem, owners, n, settings) != 0)
 			{
 				undo(ownerMark, stateMark, grownMark);
@@ -620,38 +632,46 @@ namespace
 }
 
 bool Search::setMixed(unsigned _cell, unsigned _layer)
-	{
+{
 		stateLog.push_back(std::make_pair(stateIndex(_cell, _layer), state[stateIndex(_cell, _layer)]));
 		state[stateIndex(_cell, _layer)] = kMixed;
 		const unsigned tw = problem.texW, th = problem.texH, cw = problem.cellW, ch = problem.cellH;
 		for(unsigned q = 0; q < 4; ++q)
 		{
 			const unsigned t = problem.corner[4 * _cell + q];
-			int imposed = kNoOwner;
 			const int i = (int)(t % tw), j = (int)(t / tw);
-			for(int cj = j; cj <= j + 1 && imposed < 0; ++cj)
+			for(int cj = j; cj <= j + 1; ++cj)
 				for(int ci = i; ci <= i + 1; ++ci)
 				{
 					if(ci < 0 || cj < 0 || ci >= (int)cw || cj >= (int)ch)
 						continue;
-					const int st = state[stateIndex(problem.cellIndex((unsigned)ci, (unsigned)cj), _layer)];
-					if(st >= 0 && problem.isActive(t, (unsigned)st))
-					{
-						imposed = st;
-						break;
-					}
+					const unsigned d = problem.cellIndex((unsigned)ci, (unsigned)cj);
+					if(d == _cell)
+						continue;
+					const int st = state[stateIndex(d, _layer)];
+					if(st < 0 || !problem.isActive(t, (unsigned)st))
+						continue;
+					// d is uniform, in this layer, of a zone active at t: it
+					// needs t, the mixed layer forbids it. A cell already
+					// decided (component or closure of this choice) makes the
+					// choice impossible; any other cell becomes a variable and
+					// will be assigned again, possibly in another layer.
+					if(position[d] >= 0)
+						return false;
+					growCell(d);
 				}
+			// Nobody imposes an owner any more: the corner belongs to nobody.
 			const size_t oi = ownerIndex(_layer, t);
-			if(owners[oi] != imposed)
+			if(owners[oi] >= 0)
 			{
 				ownerLog.push_back(std::make_pair(oi, owners[oi]));
-				owners[oi] = imposed;
+				owners[oi] = kNoOwner;
 			}
 		}
 		return true;
 	}
 
-	void Search::undo(size_t _ownerMark, size_t _stateMark, size_t _grownMark)
+void Search::undo(size_t _ownerMark, size_t _stateMark, size_t _grownMark)
 	{
 		while(ownerLog.size() > _ownerMark)
 		{
@@ -682,6 +702,11 @@ bool Search::setMixed(unsigned _cell, unsigned _layer)
 		}
 		if(_index >= cells.size())
 			return true;
+		if(_index > deepest)
+		{
+			deepest = _index;
+			area = cells;
+		}
 		const unsigned cell = cells[_index];
 		if(fullyAssigned(cell))   // forced by the closure of an earlier cell
 		{
@@ -692,6 +717,15 @@ bool Search::setMixed(unsigned _cell, unsigned _layer)
 			return dfs(_index + 1);
 		}
 		const unsigned N = settings.layers;
+		// (a) needs one layer per zone present: more zones than layers
+		// makes the cell unsolvable by itself, whatever the neighbours do.
+		if(problem.cellZones[cell].size() > N)
+			return false;
+		// Likewise, the zones active at a corner of the cell are all
+		// present in the cells around it and need one layer each (d).
+		for(unsigned q = 0; q < 4; ++q)
+			if(problem.activeCount[problem.corner[4 * cell + q]] > N)
+				return false;
 		std::vector<unsigned> layers;
 		for(unsigned k = 0; k < N; ++k)
 			if(state[stateIndex(cell, k)] == kUnassigned)
@@ -771,11 +805,15 @@ bool Search::setMixed(unsigned _cell, unsigned _layer)
 		return false;
 	}
 
-	bool Search::run(const std::vector<unsigned>& _cells, const std::vector<unsigned char>& _fixed)
+	bool Search::run(const std::vector<unsigned>& _cells)
 	{
-		fixed = _fixed;
 		grown.clear();
+		deepest = 0;
+		area.clear();
 		const size_t cellCount = (size_t)problem.cellW * problem.cellH;
+		wasConflict.assign(cellCount, 0);
+		for(size_t c = 0; c < cellCount; ++c)
+			wasConflict[c] = checkCellRules(problem, owners, (unsigned)c, settings) != 0;
 		state.assign(cellCount * settings.layers, kUnassigned);
 		initialState.assign(cellCount * settings.layers, kMixed);
 		for(size_t c = 0; c < cellCount; ++c)
@@ -804,8 +842,8 @@ bool solveCells(CellSolverReport& _report, std::vector<int>& _owners, const Cell
 {
 	const unsigned tw = _problem.texW, th = _problem.texH, cw = _problem.cellW, ch = _problem.cellH;
 	const unsigned N = _settings.layers;
-	if(_problem.factor != _settings.factor || N == 0 || _layerOf.size() < _problem.zoneCount)
-		return false;
+	if(_problem.factor != _settings.factor || _problem.layers != N || N == 0 || _layerOf.size() < _problem.zoneCount)
+		return false;   // the problem must have been built for these settings
 	const size_t texelCount = (size_t)tw * th, cellCount = (size_t)cw * ch;
 
 	// Initial projection: owner(k, t) is the zone of layer k with the most
@@ -879,9 +917,6 @@ bool solveCells(CellSolverReport& _report, std::vector<int>& _owners, const Cell
 	_report.cellCount = (unsigned)cellCount;
 	_report.initialConflictCells = _report.conflictCellCount = (unsigned)conflict.size();
 	std::vector<int> componentOf(cellCount, -1);
-	std::vector<unsigned char> isConflict(cellCount, 0);
-	for(size_t i = 0; i < conflict.size(); ++i)
-		isConflict[conflict[i]] = 1;
 	std::vector<unsigned> stack;
 	for(size_t i = 0; i < conflict.size(); ++i)
 	{
@@ -914,8 +949,7 @@ bool solveCells(CellSolverReport& _report, std::vector<int>& _owners, const Cell
 		++_report.componentCount;
 
 		Search search(_problem, _settings, initial);
-		std::vector<unsigned char> noFixed(cellCount, 0);
-		const bool solved = search.run(cells, noFixed);
+		const bool solved = search.run(cells);
 		_report.searchSteps += search.steps;
 		Kernel kernel;
 		kernel.searchLimited = search.limited;
@@ -928,11 +962,18 @@ bool solveCells(CellSolverReport& _report, std::vector<int>& _owners, const Cell
 			continue;
 		}
 		kernel.cells = cells;
+		kernel.area = search.area;
 		kernel.irreducible = false;
 		if(!search.limited && cells.size() <= _settings.maxKernelCells && cells.size() > 1)
 		{
-			// Reduction: a cell whose removal keeps the component unsolvable
-			// leaves the kernel.
+			// Reduction: the kernel must be a contradiction by itself. A
+			// cell leaves the kernel when the remaining cells are still
+			// unsolvable with every other cell free (the cells of the
+			// component outside the subset are not variables, but the
+			// closure may grow them as for any solution). Fixing the other
+			// cells at their initial, violating, state would prove nothing.
+			// The reduction is a search per candidate; a trial that gives up
+			// (limit) stops it and the component is reported whole.
 			bool reduced = true;
 			for(;;)
 			{
@@ -944,10 +985,7 @@ bool solveCells(CellSolverReport& _report, std::vector<int>& _owners, const Cell
 						if(j != i)
 							subset.push_back(kernel.cells[j]);
 					Search trial(_problem, _settings, initial);
-					std::vector<unsigned char> trialFixed = isConflict;
-					for(size_t j = 0; j < subset.size(); ++j)
-						trialFixed[subset[j]] = 0;
-					const bool ok = trial.run(subset, trialFixed);
+					const bool ok = trial.run(subset);
 					_report.searchSteps += trial.steps;
 					if(trial.limited)
 					{
