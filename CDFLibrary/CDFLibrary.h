@@ -72,7 +72,10 @@ public:
 	// A small or thin cluster whose colour is a blend of two neighbouring zone
 	// colours, within m_blendTolerance per channel, is treated as an
 	// antialiased contour: it is attached to its majority zone and its pixels
-	// get a coverage instead of forming a zone of their own.
+	// get a coverage instead of forming a zone of their own. Between two zone
+	// colours that differ by at most m_blendTolerance there is no contour: a
+	// small or thin cluster between them (a level of a gradient) is attached
+	// as whole pixels to the closest neighbouring zone.
 	unsigned	m_blendTolerance;
 	// The input alpha is a coverage of this background colour: every pixel is
 	// composited over it before the zones are built (a pixel of alpha 255 is

@@ -262,6 +262,47 @@ namespace
 		CHECK(coverage[8] == 255);
 	}
 
+	// Gradient rule (Coverage.cpp): between two zone colours within the
+	// tolerance there is no contour. A level between them, or a small cluster
+	// within the tolerance of its only neighbouring zone, joins a zone as whole
+	// pixels (coverage 255) instead of moving a boundary by half a pixel or
+	// staying a zone narrower than a texel.
+	void testGradientLevelsAreWholePixels()
+	{
+		Image image;
+		image.init(16, 8);
+		// Two levels of a gradient (8 apart) and a one pixel level between them.
+		for(unsigned y = 0; y < 8; ++y)
+			for(unsigned x = 0; x < 16; ++x)
+			{
+				const uint8_t v = x < 7 ? 100 : (x == 7 ? 104 : 108);
+				image.set(x, y, v, v, v);
+			}
+		std::vector<ClusterId> zones(image.width * image.height);
+		CHECK(tagCluster(&zones[0], &image.rgba[0], image.width, image.height, 0) == 3);
+		std::vector<uint8_t> coverage;
+		CHECK(extractCoverage(zones, coverage, &image.rgba[0], image.width, image.height, 16, 12) == 2);
+		CHECK(zones[7] == zones[3] || zones[7] == zones[12]);
+		CHECK(coverage[7] == 255);   // a contour would give about 0.5 x 255
+
+		// A 2x2 blob 6 above the zone around it: one neighbouring zone, so no
+		// pair to blend; it joins that zone.
+		image.fill(128, 128, 128);
+		for(unsigned y = 3; y < 5; ++y)
+			for(unsigned x = 7; x < 9; ++x)
+				image.set(x, y, 134, 134, 134);
+		CHECK(tagCluster(&zones[0], &image.rgba[0], image.width, image.height, 0) == 2);
+		CHECK(extractCoverage(zones, coverage, &image.rgba[0], image.width, image.height, 16, 12) == 1);
+		CHECK(coverage[3 * 16 + 7] == 255);
+
+		// Above the tolerance it is a detail, not a level: it stays a zone.
+		for(unsigned y = 3; y < 5; ++y)
+			for(unsigned x = 7; x < 9; ++x)
+				image.set(x, y, 60, 60, 60);
+		CHECK(tagCluster(&zones[0], &image.rgba[0], image.width, image.height, 0) == 2);
+		CHECK(extractCoverage(zones, coverage, &image.rgba[0], image.width, image.height, 16, 12) == 2);
+	}
+
 	// B2: the input alpha is a coverage of the background colour.
 	void testInputAlphaIsCoverage()
 	{
@@ -1560,6 +1601,7 @@ int main()
 	testSplitsOnColourNotLuminance();
 	testAntialiasedPixelsAsCoverage();
 	testInputAlphaIsCoverage();
+	testGradientLevelsAreWholePixels();
 	testExactDistancesAtTexelCentres();
 	testTGAReaderHonoursOrigin();
 	testTGAReaderRLE();

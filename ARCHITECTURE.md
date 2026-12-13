@@ -135,7 +135,26 @@ sont traités comme de la **couverture** :
    constitué.
 4. Les zones sont numérotées dans l'ordre de découverte de leur cluster racine ;
    `coverageHR` vaut 255 pour les pixels de zone. Sur `patrick_star_512` :
-   28 141 clusters → 693 zones.
+   28 141 clusters → 693 zones (avant la règle des dégradés ci-dessous).
+5. **Règle des dégradés** (décembre 2026). Un candidat n'est un pixel de contour
+   que si les deux zones de la meilleure paire diffèrent de plus de
+   `m_blendTolerance` sur un canal. Sinon c'est un niveau de dégradé (ou un
+   pixel tramé), sans contour à antialiaser, et il rejoint **en pixels entiers**
+   (couverture 255) la zone voisine de couleur la plus proche. Il en va de même
+   d'un candidat qui n'est le mélange d'aucune paire (par exemple une seule zone
+   voisine) mais reste à moins de `m_blendTolerance` d'une zone voisine.
+   Auparavant, la couverture partielle d'un niveau déplaçait d'un demi-pixel la
+   frontière des deux zones, et un niveau isolé restait une zone à part : une
+   chaîne de niveaux finissait en zones plus fines qu'un texel, donc en trous.
+   Mesuré avec `cdf_bench` (f = 4, N = 3) : `gradient_linear` passe de 33,6 % à
+   0 % de trous (52,0 → 64,4 dB), `gradient_radial` de 9,0 % à 3,5 %, Patrick
+   gagne 0,9 dB (1,85 % → 1,31 % de trous), `noise` perd un peu (15,8 % →
+   16,5 % de trous). Le premier cas seul (paire proche) ne gagne presque rien et
+   ajoute des trous ; c'est le second qui fait le gain. Sur `sprout` (banc de
+   rendu, f = 2), les trous restants sont tous dans le dégradé radial des joues
+   (87 avant, 89 après, déplacés). Test : `testGradientLevelsAreWholePixels`.
+   Diagnostic et première version : Mistral Vibe ; reprise et mesures séparées
+   des deux cas : Claude.
 
 Limites : un trait fin d'une couleur située entre celles de ses deux voisins
 est indistinguable d'un contour antialiasé et est absorbé (erreur de couleur au

@@ -84,37 +84,37 @@ weak 3.5080
 holes 0.2899
 psnr 33.6344
 [gradient_linear] f=4 N=3
-hash adcbcaeda7697083
+hash 232b450bf7700383
 strong 0.0000
 strongNoBand 0.0000
 weak 0.0000
-holes 33.5938
-psnr 52.0429
+holes 0.0000
+psnr 64.4317
 [gradient_radial] f=4 N=3
-hash 9e6bda0b99e5135c
+hash 70041d533f167127
 strong 0.0000
 strongNoBand 0.0000
 weak 0.0000
-holes 9.0454
-psnr 50.0315
+holes 3.5431
+psnr 49.9299
 [noise] f=4 N=3
-hash 87b4b6b31ed7616d
-strong 59.3689
+hash 88a1a39319866f7f
+strong 59.7290
 strongNoBand 0.0000
-weak 27.0691
-holes 15.8142
-psnr 10.0089
+weak 26.7517
+holes 16.4551
+psnr 9.9838
 [patrick] f=4 N=3
-hash 1a0a43a2e88e5308
-strong 3.1643
-strongNoBand 0.1916
-weak 4.5338
-holes 1.8490
-psnr 24.6802
+hash dc4407965a27c10f
+strong 2.3613
+strongNoBand 0.1082
+weak 4.4083
+holes 1.3065
+psnr 25.6100
 [patrick_flipped] f=4 N=3
-hash 402f63b80437aa83
-strong 2.7981
-strongNoBand 0.1427
-weak 4.4373
-holes 1.7845
-psnr 25.0832
+hash 3418d23b58c0c553
+strong 2.6417
+strongNoBand 0.1197
+weak 4.4388
+holes 1.2669
+psnr 25.9321
