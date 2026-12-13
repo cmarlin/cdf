@@ -456,3 +456,16 @@ Faits mesurés :
   l'affectation gloutonne dépend de l'ordre de découverte des clusters.
 - Le damier de deux texels et le bruit sont hors de portée du mode actuel, comme
   prévu par la ROADMAP (contrat R1 et R2).
+
+---
+
+## 7. Mode garanti (phase 2 de la ROADMAP)
+
+Le mode garanti est décrit dans [docs/guaranteed_mode.md](docs/guaranteed_mode.md)
+(fichier ajouté avec `git add -f`, `docs/` étant ignoré) : grille des texels, des
+cellules et des fenêtres, propriété d'un texel, conditions (a) à (d), garantie,
+contrat R1/R2, changement de couche, solveur exact (G4) et vérificateur (G3).
+
+Il réutilise le pipeline ci-dessus pour tout ce qui est en amont des zones
+(pseudo-luminance et `tagCluster` aujourd'hui, zones B1/B2 demain) et ajoute ses
+propres composants, décrits dans ce document au fur et à mesure de leur livraison.
