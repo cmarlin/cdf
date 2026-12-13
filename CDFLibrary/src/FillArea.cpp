@@ -8,9 +8,9 @@
  * Filled horizontal segment of scanline y for xl<=x<=xr.
  * Parent segment was on line y-dy.  dy=1 or -1
  */
- struct Segment
+struct Segment
 {
-	short y, xl, xr, dy;
+	int y, xl, xr, dy;
 };
 
 struct FillArea
@@ -48,76 +48,89 @@ struct FillArea
 };
 
 
-void tagArea(const Segment s, FillArea& fillParam)
+static void pushSegment(std::vector<Segment>& _stack, int _y, int _xl, int _xr, int _dy)
 {
-	assert(s.xl>=0 && s.xr<=fillParam.width);
-	int y = s.y + s.dy;
-	if(y<fillParam.y0 || y>fillParam.y1)
-		return;
+	Segment sgmt;
+	sgmt.y = _y;
+	sgmt.xl = _xl;
+	sgmt.xr = _xr;
+	sgmt.dy = _dy;
+	_stack.push_back(sgmt);
+}
 
-	int x, l;
-	for (x=s.xl; 
-		x>=fillParam.x0 && (fillParam.pixelRead(x,y)==fillParam.inSelectC8 && fillParam.tagRead(x,y)!=fillParam.outTag);
-		x--)
+/**
+ * Seed fill of Paul Heckbert (Graphics Gems, 1990), with an explicit stack of
+ * segments instead of recursion: the recursion depth grew with the length of
+ * the area (a 512x512 image of 1 pixel wide columns overflowed the call stack).
+ * Fills the 4-connected area of fillParam.inSelectC8 reached from the segments
+ * already in _stack, which is empty on return.
+ */
+static void tagArea(std::vector<Segment>& _stack, FillArea& fillParam)
+{
+	while(!_stack.empty())
 	{
-		fillParam.tagWrite(x, y, fillParam.outTag);
-	}
+		const Segment s = _stack.back();
+		_stack.pop_back();
 
-	if (x>=s.xl) goto skip;
-	l = x+1;
-	if (l<s.xl){
-		Segment sgmt;
-		sgmt.y = y;
-		sgmt.xl = l;
-		sgmt.xr = s.xl-1;
-		sgmt.dy = -s.dy;
-		/* leak on left? */
-		tagArea(sgmt, fillParam);
-	}
-	x = s.xl+1;
-	do {
-	    for (;
-			x<=fillParam.x1 && (fillParam.pixelRead(x,y)==fillParam.inSelectC8 && fillParam.tagRead(x, y)!=fillParam.outTag);
-			x++)
+		assert(s.xl>=0 && s.xr<=fillParam.width);
+		int y = s.y + s.dy;
+		if(y<fillParam.y0 || y>fillParam.y1)
+			continue;
+
+		int x, l = 0;
+		for (x=s.xl; 
+			x>=fillParam.x0 && (fillParam.pixelRead(x,y)==fillParam.inSelectC8 && fillParam.tagRead(x,y)!=fillParam.outTag);
+			x--)
 		{
 			fillParam.tagWrite(x, y, fillParam.outTag);
 		}
-		Segment sgmt;
-		sgmt.y = y;
-		sgmt.xl = l;
-		sgmt.xr = x-1;
-		sgmt.dy = s.dy;
-		tagArea(sgmt, fillParam);
 
-		if (x>s.xr+1)
+		// seed pixel not fillable: look for the next fillable run inside [xl, xr]
+		bool skip = (x>=s.xl);
+		if(!skip)
 		{
-			Segment sgmt;
-			sgmt.y = y;
-			sgmt.xl = s.xr+1;
-			sgmt.xr = x-1;
-			sgmt.dy = -s.dy;
-			tagArea(sgmt, fillParam);
-			/* leak on right? */
+			l = x+1;
+			if (l<s.xl)
+				pushSegment(_stack, y, l, s.xl-1, -s.dy);	/* leak on left? */
+			x = s.xl+1;
 		}
-skip:	    
-		for (x++; 
-			x<=s.xr && (fillParam.pixelRead(x, y)!=fillParam.inSelectC8 || fillParam.tagRead(x, y)==fillParam.outTag); 
-			x++)
-			;
-	    l = x;
-	} while (x<=s.xr);
+		for(;;)
+		{
+			if(!skip)
+			{
+				for (;
+					x<=fillParam.x1 && (fillParam.pixelRead(x,y)==fillParam.inSelectC8 && fillParam.tagRead(x, y)!=fillParam.outTag);
+					x++)
+				{
+					fillParam.tagWrite(x, y, fillParam.outTag);
+				}
+				pushSegment(_stack, y, l, x-1, s.dy);
+				if (x>s.xr+1)
+					pushSegment(_stack, y, s.xr+1, x-1, -s.dy);	/* leak on right? */
+			}
+			skip = false;
+			for (x++; 
+				x<=s.xr && (fillParam.pixelRead(x, y)!=fillParam.inSelectC8 || fillParam.tagRead(x, y)==fillParam.outTag); 
+				x++)
+				;
+			l = x;
+			if(x>s.xr)
+				break;
+		}
+	}
 }
 
 unsigned tagCluster(unsigned int* _cluster, const uint8_t* _inC8, const int _width, const int _height)
 {
 	unsigned int clusterName = 0;
+	std::vector<Segment> stack;
 	memset(_cluster, ~0, _width*_height*sizeof(*_cluster));
 	for(int j=0; j<_height; ++j)
 	{
 		for(int i=0; i<_width; ++i)
 		{
 			int offset = (j*_width+i);
-			if(_cluster[offset]==~0)
+			if(_cluster[offset]==UINT_MAX)
 			{
 				// new cluster!
 				FillArea param;
@@ -130,14 +143,9 @@ unsigned tagCluster(unsigned int* _cluster, const uint8_t* _inC8, const int _wid
 				param.inSelectC8 = _inC8[offset];
 				param.outTag = clusterName;
 				param.outCluster = _cluster;
-				Segment sgmt;
-				sgmt.xl = sgmt.xr = i;
-				sgmt.y = j;
-				sgmt.dy = 1;
-				tagArea(sgmt, param);
-				sgmt.y = j+1;
-				sgmt.dy = -1;
-				tagArea(sgmt, param);
+				pushSegment(stack, j+1, i, i, -1);
+				pushSegment(stack, j, i, i, 1);
+				tagArea(stack, param);
 				clusterName++;
 				//return clusterName;
 			}
