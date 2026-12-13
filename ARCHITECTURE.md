@@ -392,7 +392,10 @@ rapport de pixels de l'appareil : la texture carrée n'est jamais étirée.
 
 Deux chaînes de build coexistent, avec la même liste de sources pour la bibliothèque
 (`CDFLibrary.cpp`, `Coverage.cpp`, `DistanceField.cpp`, `ExtractCluster.cpp`,
-`ExtractLayer.cpp`, `FillArea.cpp`, `SplitColorToLayer.cpp`, `CellGraph.cpp`) et pour le tester (`CDFTester.cpp`, `DumpBuffer.cpp`).
+`ExtractLayer.cpp`, `FillArea.cpp`, `SplitColorToLayer.cpp`, `CellGraph.cpp`,
+`Verify.cpp`, `CellSolver.cpp`, `Correction.cpp`) et pour le tester (`CDFTester.cpp`,
+`DumpBuffer.cpp`). CMake construit en plus `cdf_verify` (outils du mode garanti,
+§7).
 
 **CMake (Linux, macOS, Windows)** :
 
@@ -648,7 +651,62 @@ Faits mesurés :
 - Le damier de deux texels est maintenant reproduit (2,9 %, 28,3 dB : ses texels
   sont partagés entre deux zones et la bande centrée en fait un mélange). Le bruit
   reste hors de portée du mode actuel, comme prévu par la ROADMAP (contrat R2).
-- Chiffres de départ (avant la phase 1, master 4e1deaa) pour comparaison : forte
-  erreur / PSNR : `disk` 1,08 % / 23,35 dB, `checker8` 22,80 % / 10,18 dB,
-  `lines_h` 2,63 % / 24,11 dB, `lines_diag` 12,95 % / 15,88 dB, `rings` 8,94 % /
-  18,13 dB, `noise` 60,21 % / 10,89 dB, `patrick` 4,53 % / 24,07 dB.
+---
+
+## 7. Mode garanti (phase 2 de la ROADMAP)
+
+Le mode garanti est décrit dans [docs/guaranteed_mode.md](docs/guaranteed_mode.md)
+(fichier ajouté avec `git add -f`, `docs/` étant ignoré) : grille des texels, des
+cellules et des fenêtres, propriété d'un texel, conditions (a) à (d), garantie,
+contrat R1/R2, changement de couche, solveur exact (G4) et vérificateur (G3).
+
+Il réutilise le pipeline ci-dessus pour tout ce qui est en amont des zones
+(pseudo-luminance et `tagCluster` aujourd'hui, zones B1/B2 demain) et ajoute ses
+propres composants, décrits dans ce document au fur et à mesure de leur livraison.
+
+**Vérificateur du contrat (G3)** : `CDFLibrary/src/Verify.cpp` (bibliothèque) et
+`tools/cdf_verify.cpp` (outil). `cdf_verify image.tga|image.png|image.png --factor 4 --layers 3 --d 5.66
+--K 2 [--map carte.tga] [--list-zones] [--strict]` vérifie les règles R1 (taille des
+détails, ouverture morphologique discrète sur un réseau à quart de pixel) et R2
+(densité des fenêtres de texel) sur les zones de l'image, écrit la carte des
+violations et un rapport avec les réglages qui suffisent (`d_min`, `K_min`).
+Linéaire, indépendant de tout encodage. La segmentation des zones est celle
+des étapes 1–2 ci-dessus (B1 et B2, `segmentZones`) ; les rapports du corpus
+(`docs/guaranteed_mode.md`, §9) ont été mesurés avant cette substitution et sont
+à relancer. Un test `ctest` (`cdf_verify_patrick`) lance l'outil
+sur `docs/patrick_star_512.png`.
+
+**Solveur exact (G4)** : `CDFLibrary/src/CellSolver.{hpp,cpp}` (bibliothèque,
+sans outil en ligne de commande à ce stade). À partir d'une carte de zones et
+d'une affectation initiale des zones aux couches (le glouton `extractLayers` via
+`greedyLayerOf`, qui ignore la recherche locale de B5), il construit le modèle de cellules
+du document (§3 et §8), projette la table `owner(k, t)` (un texel n'appartient
+qu'à une zone pour laquelle il est actif), relève les cellules en conflit,
+résout exactement chaque composante en conflit par recherche avec retour
+arrière (fermeture 3 × 3 de la condition (d), croissance et relâchement des
+cellules voisines, revérification des règles après chaque choix). Une
+composante insoluble est réduite en un noyau irréductible (cellules dont les
+contraintes seules sont contradictoires) et son aire de conflit (cellules
+touchées par la recherche à son impasse la plus profonde) est rapportée pour
+la correction des zones (G6). La recherche est bornée (pas, cellules ajoutées)
+et les composantes qui dépassent la borne sont déclarées telles. Les tests
+unitaires vérifient des cas construits à la main (bandes, croix, jonction en
+Y, roues paires et impaires, règle (b)). L'écriture des textures à partir de
+la table n'est pas faite : elle dépend de B3.
+
+**Correction des zones (G6)** : `CDFLibrary/src/Correction.{hpp,cpp}` (bibliothèque),
+exposée par l'option `--correct FILE.tga` de `cdf_verify`. Principe : le contrat ne
+refuse jamais une image, il la corrige explicitement et le rapporte. Chaque tour
+rogne les zones dont une partie est plus fine que `d` (R1 : leurs pixels trop fins
+sont donnés aux zones voisines, c'est l'ouverture morphologique de la règle, qui
+arrondit les angles vifs), épaissit ou supprime les zones entièrement trop fines
+(traits, points, selon la politique `--thin-policy`), fusionne dans chaque fenêtre
+en violation la zone de moindre importance (aire × contraste) (R2), puis relance le
+solveur sur les noyaux insolubles et fusionne dans leur aire de conflit ; la boucle
+s'arrête à la stabilisation ou à `maxRounds`. Le rapport liste les événements
+(rognage, épaississement, fusion, règle, zones, pixels). Mesurée pour l'instant
+seulement sur la segmentation de remplacement (qui n'a pas de zones à protéger :
+`patrick_star_512.png` est réduit à 4 zones) ; les tests unitaires
+(`testCorrectionThinLine`, `testCorrectionSolverAndDensity`) portent sur des cas
+construits. Non fait : masque de priorité, déplacement de jonction, encodage de
+l'image corrigée (G7, dépend de B3). Détails dans `docs/guaranteed_mode.md`, §12.
