@@ -11,7 +11,7 @@ Vocabulaire :
 |---|---|
 | **HR** | image d'entrée, haute résolution (`InputData`) |
 | **LR** | textures de sortie, basse résolution (`OutputData`), `HR / facteur entier f` |
-| **Cluster** | zone connexe (4-connexité) de pixels HR de même pseudo-luminance |
+| **Cluster** | zone connexe (4-connexité) de pixels HR de même couleur (à la tolérance `m_colourTolerance` près) |
 | **Couche / layer** | une texture LR ; regroupe un ensemble de clusters |
 | **Conflit** | deux clusters liés (voisins à l'échelle LR) affectés à la même couche |
 | **Distance** | distance de Chamfer (3 axial, 4 diagonal) au plus proche pixel d'une couche |
@@ -46,14 +46,12 @@ Point d'entrée : `EncodeCDF()` dans `CDFLibrary/src/CDFLibrary.cpp`.
 ```
 InputData (RGBA8, W×H)                        OutputData (N × RGBA8, w×h), w = W/f, h = H/f
  │
- ├─1. pseudo-luminance C8      computePseudoLuminosity()   CDFLibrary.cpp
- │     (R + 2G + B) >> 2, puis & 0xFC  →  64 niveaux
- │
- ├─2. clusters                 tagCluster()                FillArea.cpp
- │     composantes 4-connexes de même C8 ; id = ordre de découverte
+ ├─1. clusters                 tagCluster()                FillArea.cpp
+ │     composantes 4-connexes de même couleur (tolérance 0 par défaut) ;
+ │     id = ordre de découverte
  │     → std::vector<ClusterId> (unsigned), taille W×H
  │
- ├─3. graphe de conflits       extractCluster()            ExtractCluster.cpp + VTCluster.hpp
+ ├─2. graphe de conflits       extractCluster()            ExtractCluster.cpp + VTCluster.hpp
  │     sommet = cluster, arc pondéré = co-présence dans deux tuiles LR voisines
  │     → ClusterGraph (vecteurs indexés par id de cluster)
  │
@@ -70,16 +68,25 @@ Toutes les structures intermédiaires sont des `std::vector` locaux à `EncodeCD
 Seuls les buffers de sortie appartiennent à l'appelant. La bibliothèque ne fait
 aucune allocation explicite et ne libère rien.
 
-### Étape 1 — pseudo-luminance (`computePseudoLuminosity`)
+### Étape 1 — découpage en clusters (`tagCluster`, `FillArea.cpp`)
 
-`lum = (R + 2G + B) >> 2` (0..255), puis `cluster = lum & 0xFC` : les deux bits de
-poids faible sont jetés, il reste **64 niveaux**. Le canal alpha de l'entrée est
-**ignoré**. D'autres quantisations (16 et 4 niveaux) sont laissées en commentaire.
+Les clusters sont découpés **sur la couleur** (ROADMAP B1) : deux pixels sont
+dans le même cluster si leur couleur ne diffère de celle du pixel germe du
+cluster que d'au plus `m_colourTolerance` sur chaque canal (0 par défaut :
+égalité exacte des couleurs, adaptée aux images à palette). L'ancien découpage
+sur la pseudo-luminance `(R + 2G + B) >> 2` quantifiée à 64 niveaux est
+supprimé : il fusionnait deux couleurs différentes de même luminance (un rouge
+et un vert), dont la frontière n'était plus codée que par l'interpolation des
+couleurs RGB. Le canal alpha de l'entrée reste ignoré.
 
-Conséquence sur la qualité : une image antialiasée porte sur chaque contour une
-rangée de pixels intermédiaires, chacun dans un niveau différent, donc autant de
-clusters d'un seul pixel. Sur `patrick_star_512.png` : **13 556 clusters** pour
-262 144 pixels. Ces micro-clusters sont la principale source de conflits.
+Le remplissage par segments est inchangé (voir étape 2) ; il compare
+désormais les couleurs au germe au lieu de comparer une clé C8.
+
+**Limite** : la tolérance s'apprécie par rapport au germe, pas entre pixels
+voisins (ce n'est pas une relation d'équivalence) : deux pixels proches
+peuvent être dans des clusters différents selon le germe. Avec une tolérance
+nulle, les pixels antialiasés des contours, chacun d'une couleur intermédiaire,
+forment autant de micro-clusters (c'est ce que traite B2).
 
 ### Étape 2 — étiquetage (`tagCluster`, `FillArea.cpp`)
 
@@ -187,8 +194,11 @@ sans toucher au buffer, que l'appelant doit donc avoir initialisé.
   non nuls.
 - Contrôles **absents** : `m_layer == 0`, dimensions nulles, buffer d'entrée nul
   (`_inputData.m_bufferRGBA8`) et taille des buffers (voir §6).
-- `EncodeConfiguration` ne contient que `m_layer` ; le facteur de réduction est
+- `EncodeConfiguration` contient `m_layer` et `m_colourTolerance` (tolérance de
+  couleur d'un cluster, 0 par défaut, ajoutée par B1) ; le facteur de réduction est
   implicite dans les dimensions de `OutputData`.
+- `EncodeEvent_C8` est toujours émis, après le découpage en clusters : la carte de
+  pseudo-luminance qu'il annonçait n'existe plus (B1).
 - `EncodeResult::m_msg` est une chaîne littérale (typée `char*` non const) ou `NULL`.
 - Le callback reçoit `EncodeEvent_C8` et `EncodeEvent_ClusterId` comme simples
   notifications d'avancement ; **aucune donnée n'y est attachée** (voir §5).

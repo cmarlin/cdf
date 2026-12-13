@@ -310,6 +310,20 @@ static void generateRings(Image& _image)
 		}
 }
 
+// Three vertical bands of different colours with the same pseudo luminance
+// (R + 2G + B) / 4 = 75: only a split on colour tells them apart.
+static void generateSameLuminanceBands(Image& _image)
+{
+	_image.init(kSize, kSize);
+	for(unsigned y = 0; y < kSize; ++y)
+		for(unsigned x = 0; x < kSize; ++x)
+		{
+			if(x < kSize / 3) _image.set(x, y, 150, 0, 75);
+			else if(x < 2 * kSize / 3) _image.set(x, y, 75, 75, 75);
+			else _image.set(x, y, 0, 150, 0);
+		}
+}
+
 // Per pixel noise (deterministic): every pixel is its own zone.
 static void generateNoise(Image& _image)
 {
@@ -329,6 +343,7 @@ std::vector<CorpusItem> syntheticCorpus()
 	CorpusItem items[] = {
 		{"disk", "white disk, radius 96, on a dark background", generateDisk},
 		{"flag", "three vertical bands (green, white, red)", generateFlag},
+		{"same_luma", "three bands of distinct colours, same pseudo luminance", generateSameLuminanceBands},
 		{"checker8", "8 pixel checkerboard (two texel cells)", generateChecker},
 		{"lines_h", "horizontal lines of 1 to 4 pixels", generateLinesHorizontal},
 		{"lines_diag", "45 degree lines of 1 to 4 pixels", generateLinesDiagonal},

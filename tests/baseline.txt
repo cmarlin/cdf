@@ -13,6 +13,13 @@ strongNoBand 0.0000
 weak 0.0000
 holes 0.0000
 psnr 27.3661
+[same_luma] f=4 N=3
+hash d10a852f08743f83
+strong 0.3906
+strongNoBand 0.0000
+weak 0.3906
+holes 0.0000
+psnr 34.9481
 [checker8] f=4 N=3
 hash 71842ad507751ae3
 strong 22.7982
@@ -63,23 +70,23 @@ weak 1.5503
 holes 0.0000
 psnr 18.1273
 [noise] f=4 N=3
-hash 554250ebb31e0d23
-strong 60.2051
+hash 4ff8d8024d52b6b2
+strong 59.7900
 strongNoBand 0.0000
-weak 26.5930
-holes 10.2051
-psnr 10.8900
+weak 26.9897
+holes 10.8704
+psnr 10.8925
 [patrick] f=4 N=3
-hash 5bfcac8409721d12
-strong 4.5300
-strongNoBand 0.2922
-weak 4.9904
-holes 1.2749
-psnr 24.0671
+hash b545427273605d4a
+strong 5.2387
+strongNoBand 0.5485
+weak 6.6532
+holes 1.7479
+psnr 23.9949
 [patrick_flipped] f=4 N=3
-hash 64349484aed85094
-strong 4.5559
-strongNoBand 0.2905
-weak 4.9759
-holes 1.2962
-psnr 24.1096
+hash 09d829e6827b0e65
+strong 5.3005
+strongNoBand 0.5715
+weak 6.6658
+holes 1.7612
+psnr 23.8973

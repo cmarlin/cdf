@@ -48,9 +48,10 @@ namespace
 		std::string baseline;
 		std::string update;
 		bool allowChange;
+		unsigned colourTolerance;
 		std::string filter;
 		std::vector<std::string> images;
-		Options() : factor(4), layers(3), corpus(false), table(false), allowChange(false) {}
+		Options() : factor(4), layers(3), corpus(false), table(false), allowChange(false), colourTolerance(0) {}
 	};
 
 	struct TestCase
@@ -65,6 +66,7 @@ namespace
 			"usage: cdf_bench [options] [image.tga ...]\n"
 			"  --factor f        reduction factor (default 4)\n"
 			"  --layers N        number of layers (default 3)\n"
+			"  --colour-tolerance T  max channel difference inside a zone (default 0: exact colour)\n"
 			"  --corpus          add the synthetic corpus and the Patrick Star image (both orientations)\n"
 			"  --filter TEXT     only run the cases whose name contains TEXT\n"
 			"  --outdir DIR      write the decoded image and the error map of every case as TGA\n"
@@ -121,6 +123,7 @@ namespace
 			if(arg == "--factor" && i + 1 < _argc) _options.factor = (unsigned)std::atoi(_argv[++i]);
 			else if(arg == "--layers" && i + 1 < _argc) _options.layers = (unsigned)std::atoi(_argv[++i]);
 			else if(arg == "--corpus") _options.corpus = true;
+			else if(arg == "--colour-tolerance" && i + 1 < _argc) _options.colourTolerance = (unsigned)std::atoi(_argv[++i]);
 			else if(arg == "--outdir" && i + 1 < _argc) _options.outdir = _argv[++i];
 			else if(arg == "--table") _options.table = true;
 			else if(arg == "--baseline" && i + 1 < _argc) _options.baseline = _argv[++i];
@@ -267,6 +270,7 @@ namespace
 
 		EncodeConfiguration config;
 		config.m_layer = _options.layers;
+		config.m_colourTolerance = _options.colourTolerance;
 		EncodeResult result;
 		const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 		silenceStdout(true);

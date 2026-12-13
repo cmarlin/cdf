@@ -9,35 +9,6 @@
 #include "ExtractLayer.hpp"
 
 
-
-void computePseudoLuminosity(uint8_t* _outC8, const uint8_t* _inRGBA8888, const int _width, const int _height)
-{
-	for(int j=0; j<_height; ++j)
-	{
-		for(int i=0; i<_width; ++i)
-		{
-			int offset = (j*_width+i);
-			int inOffset = offset*4;
-			// pseudo luminosity computing (R+2G+B)/4
-			int lum = (_inRGBA8888[inOffset+0] + (_inRGBA8888[inOffset+1]<<1) + _inRGBA8888[inOffset+2]) >> 2;
-			int outOffset = offset;
-
-			// keep 6 bits => 64 levels
-			int cluster = lum & 0xfc;
-
-			// keep 4 bits => 16 luminosity levels
-			//int cluster = ((lum>>4)<<4)|(lum>>4);
-
-			// keep 2 bits => 4 luminosity levels for cluster
-			//int cluster = (lum>>6); 
-			//cluster = (cluster<<6) | (cluster<<4) | (cluster<<2) | cluster;
-
-			_outC8[outOffset] = cluster;
-		}
-	}
-}
-
-
 void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 				 const OutputData& _outputData, const InputData& _inputData, 
 				 const CDF_Encode_CB _callback, const uintptr_t _cbUserData)
@@ -99,25 +70,23 @@ void EncodeCDF(EncodeResult& _result, const EncodeConfiguration& _config,
 	unsigned heightHR = _inputData.m_height;
 	uint8_t* inDataHR = _inputData.m_bufferRGBA8;
 
-	std::vector<uint8_t> stepLumHR(widthHR * heightHR);
-	printf("compute lum (c8)...\n");
-	computePseudoLuminosity(stepLumHR.data(), inDataHR, widthHR, heightHR);
-	printf("compute lum (c8) done\n");
+	// The zones are split on the colour (exact, or within the tolerance), so
+	// that two colours of equal luminance keep a boundary of their own.
+	printf("compute ids...\n");
+	std::vector<ClusterId> clusterIdHR(widthHR * heightHR);
+	unsigned clusterCount = tagCluster(clusterIdHR.data(), inDataHR, widthHR, heightHR, _config.m_colourTolerance);
+	printf("compute ids done\n");
+	printf("found %d distinct ids\n", clusterCount);
 	if(_callback!=NULL)
 	{
+		// Kept for API compatibility: the event used to signal the pseudo
+		// luminance map (C8), which the colour split no longer computes.
 		printf("save lum (c8)...\n");
 		EncodeEvent event;
 		event.m_event = EncodeEvent::EncodeEvent_C8;
 		_callback(event, _cbUserData);
-		//dumpBufferUB("out-c8.tga", stepLumHR.data(), widthHR, heightHR);
 		printf("save lum (c8) done\n");
 	}
-	
-	printf("compute ids...\n");
-	std::vector<ClusterId> clusterIdHR(widthHR * heightHR);
-	unsigned clusterCount = tagCluster(clusterIdHR.data(), stepLumHR.data(), widthHR, heightHR);
-	printf("compute ids done\n");
-	printf("found %d distinct ids\n", clusterCount);
 	if(_callback!=NULL)
 	{
 		printf("save ids...\n");

@@ -18,8 +18,9 @@ struct FillArea
 	unsigned int* outCluster;
 	unsigned int outTag;
 
-	const uint8_t* inImgC8;
-	uint8_t inSelectC8;
+	const uint8_t* inRGBA8;
+	uint8_t inColour[3];   // colour of the seed pixel
+	unsigned tolerance;    // max difference per channel with the seed colour
 
     int x0, y0;			/* xmin and ymin */
     int x1, y1;			/* xmax and ymax (inclusive) */
@@ -27,11 +28,21 @@ struct FillArea
 	int width;
 	int height;
 
-	uint8_t pixelRead(int x, int y) const {
+	// Largest difference on a channel between the pixel and the seed colour.
+	int colourDistance(int x, int y) const {
 		assert(x>=0 && x<width);
 		assert(y>=0 && y<height);
-		int offset = y*width+x;
-		return inImgC8[offset];
+		const uint8_t* p = inRGBA8 + (y*width+x)*4;
+		int distance = 0;
+		for(int c = 0; c < 3; ++c)
+		{
+			const int d = (int)p[c] - (int)inColour[c];
+			distance = std::max(distance, d < 0 ? -d : d);
+		}
+		return distance;
+	}
+	bool pixelMatches(int x, int y) const {
+		return colourDistance(x, y) <= (int)tolerance;
 	}
 	unsigned tagRead(int x, int y) const {
 		assert(x>=0 && x<width);
@@ -62,8 +73,8 @@ static void pushSegment(std::vector<Segment>& _stack, int _y, int _xl, int _xr, 
  * Seed fill of Paul Heckbert (Graphics Gems, 1990), with an explicit stack of
  * segments instead of recursion: the recursion depth grew with the length of
  * the area (a 512x512 image of 1 pixel wide columns overflowed the call stack).
- * Fills the 4-connected area of fillParam.inSelectC8 reached from the segments
- * already in _stack, which is empty on return.
+ * Fills the 4-connected area of pixels matching fillParam (colour of the seed)
+ * reached from the segments already in _stack, which is empty on return.
  */
 static void tagArea(std::vector<Segment>& _stack, FillArea& fillParam)
 {
@@ -79,7 +90,7 @@ static void tagArea(std::vector<Segment>& _stack, FillArea& fillParam)
 
 		int x, l = 0;
 		for (x=s.xl; 
-			x>=fillParam.x0 && (fillParam.pixelRead(x,y)==fillParam.inSelectC8 && fillParam.tagRead(x,y)!=fillParam.outTag);
+			x>=fillParam.x0 && (fillParam.pixelMatches(x,y) && fillParam.tagRead(x,y)!=fillParam.outTag);
 			x--)
 		{
 			fillParam.tagWrite(x, y, fillParam.outTag);
@@ -99,7 +110,7 @@ static void tagArea(std::vector<Segment>& _stack, FillArea& fillParam)
 			if(!skip)
 			{
 				for (;
-					x<=fillParam.x1 && (fillParam.pixelRead(x,y)==fillParam.inSelectC8 && fillParam.tagRead(x, y)!=fillParam.outTag);
+					x<=fillParam.x1 && (fillParam.pixelMatches(x,y) && fillParam.tagRead(x, y)!=fillParam.outTag);
 					x++)
 				{
 					fillParam.tagWrite(x, y, fillParam.outTag);
@@ -110,7 +121,7 @@ static void tagArea(std::vector<Segment>& _stack, FillArea& fillParam)
 			}
 			skip = false;
 			for (x++; 
-				x<=s.xr && (fillParam.pixelRead(x, y)!=fillParam.inSelectC8 || fillParam.tagRead(x, y)==fillParam.outTag); 
+				x<=s.xr && (!fillParam.pixelMatches(x,y) || fillParam.tagRead(x, y)==fillParam.outTag); 
 				x++)
 				;
 			l = x;
@@ -120,7 +131,7 @@ static void tagArea(std::vector<Segment>& _stack, FillArea& fillParam)
 	}
 }
 
-unsigned tagCluster(unsigned int* _cluster, const uint8_t* _inC8, const int _width, const int _height)
+unsigned tagCluster(unsigned int* _cluster, const uint8_t* _inRGBA8, const int _width, const int _height, const unsigned _tolerance)
 {
 	unsigned int clusterName = 0;
 	std::vector<Segment> stack;
@@ -139,8 +150,11 @@ unsigned tagCluster(unsigned int* _cluster, const uint8_t* _inC8, const int _wid
 				param.x0 = param.y0 = 0;
 				param.x1 = _width-1;
 				param.y1 = _height-1;
-				param.inImgC8 = _inC8;
-				param.inSelectC8 = _inC8[offset];
+				param.inRGBA8 = _inRGBA8;
+				param.inColour[0] = _inRGBA8[offset*4+0];
+				param.inColour[1] = _inRGBA8[offset*4+1];
+				param.inColour[2] = _inRGBA8[offset*4+2];
+				param.tolerance = _tolerance;
 				param.outTag = clusterName;
 				param.outCluster = _cluster;
 				pushSegment(stack, j+1, i, i, -1);
@@ -153,4 +167,3 @@ unsigned tagCluster(unsigned int* _cluster, const uint8_t* _inC8, const int _wid
 	}
 	return clusterName;
 }
-

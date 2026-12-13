@@ -101,6 +101,73 @@ namespace
 		CHECK(buffers[0][0] == 200);
 	}
 
+	// Encodes a two colour image (left half _a, right half _b) of 8x8 pixels
+	// with _layers layers and returns the layer buffers (2x2 texels each).
+	void encodeTwoColours(const uint8_t _a[3], const uint8_t _b[3], unsigned _layers,
+	                      unsigned _tolerance, std::vector<std::vector<uint8_t> >& _buffers)
+	{
+		Image image;
+		image.init(8, 8);
+		for(unsigned y = 0; y < 8; ++y)
+			for(unsigned x = 0; x < 8; ++x)
+				image.set(x, y, x < 4 ? _a[0] : _b[0], x < 4 ? _a[1] : _b[1], x < 4 ? _a[2] : _b[2]);
+		InputData input;
+		input.m_width = 8;
+		input.m_height = 8;
+		input.m_bufferRGBA8 = &image.rgba[0];
+		_buffers.assign(_layers, std::vector<uint8_t>(2 * 2 * 4, 0));
+		OutputData output;
+		output.m_width = 2;
+		output.m_height = 2;
+		for(unsigned i = 0; i < _layers; ++i)
+			output.m_bufferRGBA8[i] = &_buffers[i][0];
+		EncodeConfiguration config;
+		config.m_layer = _layers;
+		config.m_colourTolerance = _tolerance;
+		EncodeResult result;
+		EncodeCDF(result, config, output, input);
+		CHECK(result.m_status == EncodeResult::EncodeStatus_Success);
+	}
+
+	// B1: the zones are split on the colour, not on the pseudo luminance.
+	// (150,0,75) and (0,150,0) have the same (R+2G+B)/4: the two halves must
+	// still get a boundary in the alpha, and pure colours.
+	void testSplitsOnColourNotLuminance()
+	{
+		const uint8_t purple[3] = {150, 0, 75}, green[3] = {0, 150, 0};
+		std::vector<std::vector<uint8_t> > buffers;
+		encodeTwoColours(purple, green, 2, 0, buffers);
+		unsigned layersWithLeftHalf = 0;
+		for(size_t i = 0; i < buffers.size(); ++i)
+		{
+			const uint8_t* texel0 = &buffers[i][0];
+			const uint8_t* texel1 = &buffers[i][4];
+			if(texel0[3] > 128)
+			{
+				// Holds the left zone: pure colour on the left, transparent on the right.
+				++layersWithLeftHalf;
+				CHECK(texel0[0] == 150 && texel0[1] == 0 && texel0[2] == 75);
+				CHECK(texel1[3] < 128);
+				CHECK(texel1[0] == 150 && texel1[1] == 0 && texel1[2] == 75);
+			}
+			if(texel1[3] > 128)
+			{
+				CHECK(texel1[0] == 0 && texel1[1] == 150 && texel1[2] == 0);
+				CHECK(texel0[3] < 128);
+			}
+		}
+		CHECK(layersWithLeftHalf == 1);
+
+		// A tolerance merges the colours that are close enough.
+		const uint8_t grey[3] = {100, 100, 100}, nearGrey[3] = {105, 100, 98};
+		encodeTwoColours(grey, nearGrey, 2, 0, buffers);
+		CHECK(buffers[0][3] > 128 && buffers[0][7] > 128);   // two zones: layer 0 holds one of them
+		CHECK(!(buffers[1][3] > 128 && buffers[1][7] > 128));
+		encodeTwoColours(grey, nearGrey, 2, 7, buffers);
+		CHECK(buffers[0][3] > 128 && buffers[0][7] > 128);   // one zone: both texels inside
+		CHECK(buffers[1][3] == 0);                           // the second layer stays empty
+	}
+
 	// §6.2 and §6.8: rejected configurations.
 	void testEncodeRejectsInvalidParameters()
 	{

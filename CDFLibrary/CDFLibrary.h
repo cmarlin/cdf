@@ -66,9 +66,13 @@ class EncodeConfiguration
 {
 public:
 	unsigned	m_layer;	/// [1;CDF_MAX_LAYERS]
+	// Zones are 4-connected areas of pixels whose colour differs from the seed
+	// pixel by at most m_colourTolerance on every channel (0: exact colour).
+	unsigned	m_colourTolerance;
 
 	EncodeConfiguration()
 		:m_layer(0)
+		,m_colourTolerance(0)
 	{
 	}
 };
