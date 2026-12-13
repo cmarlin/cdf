@@ -24,3 +24,18 @@ if(CDF_BUILD_TESTER)
 	)
 	target_link_libraries(CDFTester PRIVATE CDFLibrary)
 endif()
+
+# Measurement bench (ROADMAP 0.1) and non regression test.
+include(CTest)
+if(BUILD_TESTING)
+	add_executable(cdf_bench
+		tests/cdf_bench.cpp
+		tests/Decoder.cpp
+		tests/Image.cpp
+		tests/Metrics.cpp
+	)
+	target_link_libraries(cdf_bench PRIVATE CDFLibrary)
+	target_compile_definitions(cdf_bench PRIVATE CDF_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+	add_test(NAME cdf_bench_regression
+		COMMAND cdf_bench --corpus --baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/baseline.txt)
+endif()

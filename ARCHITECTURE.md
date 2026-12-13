@@ -240,6 +240,24 @@ pour le tester, `<stdlib.h>` ; la bibliothèque inclut aussi `<string.h>`. Ces e
 taille constante. Le type `signed` a été remplacé par `int` : c'est le même type
 en C++ standard, le changement est purement cosmétique.
 
+**Banc de mesure et tests** (`tests/`) : `cdf_bench` encode des images, décode les
+couches avec une réplique logicielle du shader de la démo (`Decoder.cpp`), calcule
+les métriques (`Metrics.cpp`) et compare le résultat avec `tests/baseline.txt`
+(empreinte des couches et métriques). Le corpus est synthétique (`Image.cpp`) et
+complété par `tests/data/patrick_star_512.tga`.
+
+```sh
+ctest --output-on-failure                               # non régression sur le corpus
+./build/cdf_bench --corpus --table                      # mesures courantes
+./build/cdf_bench --corpus --baseline tests/baseline.txt --allow-change   # après un changement voulu
+./build/cdf_bench --corpus --update tests/baseline.txt  # après validation
+./build/cdf_bench --corpus --outdir /tmp/cdf            # images décodées et cartes d'erreur
+```
+
+Le test échoue dès que l'empreinte des couches change ; `--allow-change` l'accepte si
+aucune métrique ne se dégrade de plus de 0,1 (point ou dB). La mise à jour de la
+ligne de base est un changement de comportement : elle se relit dans le diff.
+
 `CDFEncoder.csproj` : GUI WinForms en C# qui pilote ImageMagick (`convert`) pour
 préparer l'entrée puis lance l'encodage. Windows uniquement, hors CMake.
 
@@ -360,28 +378,52 @@ ils ont été retirés du dépôt, l'historique git les conserve.
     Par ailleurs, `width` et `height` sont des `short` signés, et ni `bits` (8, 16, 24
     ou 32) ni l'orientation ne sont vérifiés.
 
-### Mesure sur l'image de démonstration
+### Mesure sur le corpus de référence
 
-Décodage logiciel des trois couches (mêmes règles que le shader de la démo) comparé à
-`patrick_star_512.png` (facteur 4 → 128×128, 3 couches) :
+Ces chiffres sont produits par le banc de mesure `cdf_bench` (voir §4), avec f = 4
+et N = 3 : les couches sont décodées par une réplique logicielle du shader de la
+démo, puis comparées à l'image source. « Hors bande » exclut les pixels dont la
+couleur change à moins d'un pixel dans la source (pixels antialiasés et traits
+fins). À recalculer avec `cdf_bench --corpus --table` après toute modification de
+l'encodeur.
 
-| Couleur de référence | Surface | Forte erreur (≥ 48/255) | Dont pixels sans couche* |
+| Cas | Forte erreur | Hors bande | Sans couche | PSNR |
+|---|---|---|---|---|
+| `disk` | 1,08 % | 0,00 % | 0,00 % | 23,35 dB |
+| `flag` | 0,78 % | 0,00 % | 0,00 % | 27,37 dB |
+| `checker8` | 23,93 % | 3,15 % | 0,32 % | 9,74 dB |
+| `lines_h` (traits de 1 à 4 px) | 2,63 % | 0,00 % | 0,80 % | 24,11 dB |
+| `lines_diag` | 13,48 % | 0,12 % | 6,01 % | 15,94 dB |
+| `cross_texel`, `cross_cell` | 0,79 % | 0,01 % | 0,00 % | 27,9 / 29,3 dB |
+| `wheel5` | 3,24 % | 0,09 % | 0,00 % | 22,01 dB |
+| `rings` | 8,94 % | 0,05 % | 0,00 % | 18,13 dB |
+| `noise` | 60,07 % | 0,00 % | 10,85 % | 10,88 dB |
+| `patrick` | 4,56 % | 0,29 % | 1,25 % | 24,17 dB |
+| `patrick_flipped` | 4,59 % | 0,30 % | 1,32 % | 24,16 dB |
+
+Sur `patrick`, par couleur exacte de la source :
+
+| Couleur de référence | Surface | Forte erreur | Dont sans couche |
 |---|---|---|---|
-| noir (fond et traits) | 53,9 % | 3,0 % | 0,4 % |
-| rose (corps) | 29,4 % | 1,4 % | 0,8 % |
-| vert (short) | 7,1 % | 10,4 % | 3,7 % |
-| rouge foncé (contour) | 3,0 % | **35,7 %** | **12,5 %** |
-| violet | 2,1 % | 8,6 % | 3,0 % |
-| blanc | 2,0 % | 8,1 % | 0,5 % |
+| noir (0, 0, 0) : fond et traits | 51,8 % | 1,3 % | 0,2 % |
+| rose (252, 136, 111) : corps | 26,8 % | 0,0 % | 0,0 % |
+| vert (178, 219, 31) : short | 5,1 % | 0,2 % | 0,1 % |
+| blanc (255, 255, 255) | 1,7 % | 5,0 % | 0,2 % |
+| violet (115, 82, 163) | 1,5 % | 0,0 % | 0,0 % |
+| rouge foncé (125, 11, 1) | 0,9 % | 0,0 % | 0,0 % |
+| autres couleurs (pixels de contour) | 12,2 % | 31,2 % | 9,9 % |
 
-Global : 3,8 % de forte erreur, 4,6 % d'erreur faible (essentiellement les pixels
-antialiasés des contours, que le décodage à seuil dur ne reproduit pas), 1,3 % de
-pixels sans couche. Les erreurs se concentrent sur les **traits fins** (contour
-rouge foncé de 2 pixels, traits noirs de la bouche, du nombril et du short).
-L'explication de cette concentration (largeur inférieure au texel, conflits avec
-les deux voisins, ou autre) reste à établir.
+Faits mesurés :
 
-\* Pixel sans couche : aucune couche n'y dépasse le seuil d'alpha. Le shader de la
-démo n'affiche pas ces pixels en magenta : il leur donne la couleur de la dernière
-couche (voir §3). Le script de mesure n'est pas versionné ; ces chiffres ne sont
-donc pas reproductibles en l'état.
+- Les zones de couleur unie sont reproduites à moins de 0,2 % près ; l'essentiel
+  des erreurs de `patrick` (31 %) se trouve sur les 12 % de pixels qui n'ont pas la
+  couleur d'une zone, c'est-à-dire les pixels intermédiaires des contours. Le
+  décodage à seuil dur ne peut pas les reproduire : leur couleur est un mélange.
+- La mesure « hors bande » sous-estime l'erreur des traits fins : un trait de un à
+  quatre pixels est entièrement dans la bande, puisque chacun de ses pixels touche
+  une autre couleur. Sur `lines_h`, 57 % des pixels noirs du trait sont en erreur
+  alors que la mesure hors bande vaut 0 %.
+- L'orientation de lecture change le résultat (`patrick` et `patrick_flipped`) :
+  l'affectation gloutonne dépend de l'ordre de découverte des clusters.
+- Le damier de deux texels et le bruit sont hors de portée du mode actuel, comme
+  prévu par la ROADMAP (contrat R1 et R2).

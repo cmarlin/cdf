@@ -1,0 +1,85 @@
+# cdf_bench baseline: hash of the encoded layers, then the metrics
+[disk] f=4 N=3
+hash 9a959e2cfbbba083
+strong 1.0803
+strongNoBand 0.0000
+weak 0.1221
+holes 0.0000
+psnr 23.3473
+[flag] f=4 N=3
+hash 64ff6067c6292d83
+strong 0.7812
+strongNoBand 0.0000
+weak 0.0000
+holes 0.0000
+psnr 27.3661
+[checker8] f=4 N=3
+hash 0800e5a3e13022c2
+strong 23.9288
+strongNoBand 3.1512
+weak 1.1185
+holes 0.3235
+psnr 9.7442
+[lines_h] f=4 N=3
+hash ecc6a19963e2f4a0
+strong 2.6337
+strongNoBand 0.0000
+weak 0.2151
+holes 0.7996
+psnr 24.1125
+[lines_diag] f=4 N=3
+hash db20006a78b33681
+strong 13.4827
+strongNoBand 0.1229
+weak 5.3055
+holes 6.0135
+psnr 15.9406
+[cross_texel] f=4 N=3
+hash cde44e4fc88f27f9
+strong 0.7935
+strongNoBand 0.0109
+weak 0.0198
+holes 0.0000
+psnr 27.8594
+[cross_cell] f=4 N=3
+hash 5a345df5e208f73f
+strong 0.7858
+strongNoBand 0.0031
+weak 0.0153
+holes 0.0000
+psnr 29.2835
+[wheel5] f=4 N=3
+hash 4524a00512829b0b
+strong 3.2410
+strongNoBand 0.0858
+weak 0.6592
+holes 0.0000
+psnr 22.0126
+[rings] f=4 N=3
+hash 6c70068410c23403
+strong 8.9417
+strongNoBand 0.0465
+weak 1.5503
+holes 0.0000
+psnr 18.1273
+[noise] f=4 N=3
+hash 791c5fb79a567732
+strong 60.0708
+strongNoBand 0.0000
+weak 26.8433
+holes 10.8459
+psnr 10.8822
+[patrick] f=4 N=3
+hash 89f7221e71e5ca06
+strong 4.5570
+strongNoBand 0.2862
+weak 5.0373
+holes 1.2543
+psnr 24.1652
+[patrick_flipped] f=4 N=3
+hash 6504a347ab1ac9b7
+strong 4.5914
+strongNoBand 0.2998
+weak 4.9679
+holes 1.3165
+psnr 24.1599
